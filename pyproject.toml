@@ -1,0 +1,18 @@
+[project]
+name = "fareboard"
+version = "0.1.0"
+description = "Tracks the cheapest door-to-door way to get to a trip."
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = ["pyyaml==6.0.4"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
