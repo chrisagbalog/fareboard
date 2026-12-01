@@ -32,6 +32,14 @@ class FlightSourceError(RuntimeError):
     """The feed could not be read. The message never contains the API key."""
 
 
+class NoFlightPrices(FlightSourceError):
+    """The feed answered, but said it has nothing for this search.
+
+    This is the normal answer when fares for the dates are not on sale yet,
+    so callers can treat it as "no data today" and not as a fault.
+    """
+
+
 @dataclass(frozen=True)
 class FlightQuote:
     price: int                 # as returned by the feed, in `currency`
@@ -110,7 +118,7 @@ def parse_response(
     if not isinstance(payload, dict):
         raise FlightSourceError("The feed returned something that is not a JSON object.")
     if payload.get("error"):
-        raise FlightSourceError(f"The feed reported: {_clean_text(payload['error'], 200)}")
+        raise NoFlightPrices(f"The feed reported: {_clean_text(payload['error'], 200)}")
 
     meta = payload.get("search_metadata") or {}
     source_url = _clean_text(meta.get("google_flights_url"), 2000)

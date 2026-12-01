@@ -44,7 +44,15 @@ assumptions:
   own_vehicle_rate_per_mile: 0.76
   own_vehicle_rate_source: "https://www.irs.gov/tax-professionals/standard-mileage-rates"
   hotel_min_stars: 3
+  # The hotel feed prices one room for the guests listed. A group that needs
+  # two rooms needs two searches, which is not built yet.
   hotel_rooms: 1
+  # Optional. What to type into the hotel search. Default: "hotels near"
+  # followed by the destination above.
+  # hotel_search: "hotels near Port of Galveston, TX"
+  # Optional. Children's ages change hotel prices. List them here and they are
+  # counted as children; everyone else in 'travelers' is counted as an adult.
+  # hotel_children_ages: [6, 9]
 
 # Optional second group that shares a rental van. Costs split per group.
 shared_van:

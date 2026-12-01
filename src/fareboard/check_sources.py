@@ -1,12 +1,13 @@
-"""Live check that the flight feed and the database both work.
+"""Live check that the flight feed, the hotel feed and the database all work.
 
 Uses the made-up example trip and a date about two months out, so nothing
-about a real trip appears in the public run log. Costs one search.
+about a real trip appears in the public run log. Costs two searches.
 
 What it does:
 1. Reads real fares for the example trip from the flight feed.
 2. Saves the cheapest one to the database, marked as an example-trip check.
 3. Reads it back and confirms it matches.
+4. Reads real hotel rates for the example trip and saves the cheapest one.
 
 Checked on 2026-12-01: the feed's price is the total for all travelers
 (a search for two travelers returned exactly twice the one-traveler fare).
@@ -22,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fareboard import storage
-from fareboard.collectors import flights
+from fareboard.collectors import flights, hotels
 from fareboard.config import load_settings
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "trip.example.yaml"
@@ -92,6 +93,36 @@ def main() -> int:
         f"Saved and read back 1 row (id {stored[0]['id']}): {row['trip_option']} / {row['cost_item']}, "
         f"{row['currency']} {row['price']} from {row['vendor']}, marked '{row['details']['trip']}'.",
     )
+
+    # Hotels: the night before the example trip's outbound date, for one adult.
+    check_in, check_out = outbound - timedelta(days=1), outbound
+    query = f"hotels near {settings.trip.destination}"
+    try:
+        hotel_params = hotels.build_params(
+            query, check_in, check_out, adults=1, min_stars=settings.assumptions.get("hotel_min_stars")
+        )
+        found = hotels.parse_response(hotels.search(hotel_params), check_in, check_out, adults=1)
+    except hotels.HotelSourceError as exc:
+        return fail("Hotel feed check failed", exc)
+    notice(
+        "Hotel feed",
+        f"'{query}' for the night of {check_in}: {len(found.quotes)} rates read; "
+        f"{found.rejected} rejected by checks.",
+    )
+    if not found.quotes:
+        return fail("Hotel feed check failed", "The feed answered but returned no usable rates.")
+    cheapest = found.quotes[0]
+    notice(
+        "Cheapest hotel for 1 adult",
+        f"{cheapest.currency} {cheapest.total:.2f} total at {cheapest.name}; "
+        f"nightly {cheapest.nightly}; before taxes {cheapest.total_before_taxes}; "
+        f"stars {cheapest.stars}; rating {cheapest.rating}.",
+    )
+    try:
+        stored_hotel = storage.save([storage.hotel_row(cheapest, run_id, EXAMPLE_TRIP_LABEL)])
+    except storage.StorageError as exc:
+        return fail("Database check failed", exc)
+    notice("Database", f"Saved 1 hotel row (id {stored_hotel[0]['id']}), marked '{EXAMPLE_TRIP_LABEL}'.")
     return 0
 
 

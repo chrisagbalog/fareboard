@@ -55,9 +55,11 @@ anything.
   checked.
 - **Ask before anything that cannot be undone:** deleting files, branches or
   data, rewriting history, or changing repository settings.
-- **Spending:** the flight feed's free plan allows 250 searches a month. The
-  live source check costs one search per run and only runs when collector or
-  storage code changes. Do not add anything that runs searches on every push.
+- **Spending:** the price feed's free plan allows 250 searches a month. The
+  daily run uses one flight search per home airport each day and one hotel
+  search a week, and is capped at 6 searches a run. The live source check
+  costs two searches per run and only runs when collector or storage code
+  changes. Do not add anything that runs searches on every push.
 - **Pin everything.** Python packages are pinned to exact versions. GitHub
   Actions are pinned to a full commit SHA with the version in a comment. Look
   up the current release before adding one; do not rely on memory.
@@ -71,6 +73,7 @@ anything.
 pip install -r requirements-dev.txt   # install tools
 python -m pytest -q                   # run all tests
 PYTHONPATH=src python -m fareboard.check_sources   # live check; needs the three secrets
+PYTHONPATH=src python -m fareboard.collect --config config/trip.yaml   # one daily run
 ```
 
 ## Layout
@@ -81,11 +84,13 @@ PYTHONPATH=src python -m fareboard.check_sources   # live check; needs the three
 | `src/fareboard/config.py` | Reads and checks trip settings |
 | `src/fareboard/collectors/` | One module per price source |
 | `src/fareboard/storage.py` | Saves and reads price rows (append-only) |
-| `src/fareboard/check_sources.py` | Live check of the feed and the database |
+| `src/fareboard/collect.py` | The daily run: read today's prices and save them |
+| `src/fareboard/check_sources.py` | Live check of the feeds and the database |
 | `db/schema.sql` | The price history table |
 | `tests/` | Tests; fixtures are made-up data in the real response shape |
 | `.github/workflows/ci.yml` | Tests and a secret scan on every change |
 | `.github/workflows/source-check.yml` | The live check |
+| `.github/workflows/daily.yml` | The daily run, on a schedule |
 
 ## Secrets, by name
 
@@ -94,6 +99,7 @@ PYTHONPATH=src python -m fareboard.check_sources   # live check; needs the three
 | `SERPAPI_API_KEY` | Flight and hotel prices |
 | `SUPABASE_URL` | Address of the price history database |
 | `SUPABASE_SECRET_KEY` | Key that can add and read price rows |
+| `TRIP_SETTINGS` | The owner's real trip settings, as the full text of a settings file |
 
 ## Design choices worth knowing
 
@@ -105,6 +111,16 @@ PYTHONPATH=src python -m fareboard.check_sources   # live check; needs the three
   values, and never puts a key in an error.
 - **Flight prices from the feed are totals for all travelers,** not per
   person. This was tested live.
+- **Hotel prices from the feed are for one room** and the guests given. The
+  stay total is the feed's own figure; it is never worked out from a nightly
+  rate. A hotel night is filed under the `fly` option and reused by any other
+  option that stays the same night.
+- **The daily run's log is public.** It prints counts and plain statuses only:
+  never a place, a date, a price or the text of a feed error. A test enforces
+  this; keep it passing.
+- **"No prices today" is not a failure.** A feed that answers with nothing
+  (for example, fares not on sale yet) gives a warning. A feed that cannot be
+  read at all fails the run, so GitHub emails the owner.
 - **Standard library first.** The collectors use Python's built-in HTTP tools
   to keep dependencies few. Add a package only when it clearly earns its place.
 
