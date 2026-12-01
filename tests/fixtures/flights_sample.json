@@ -1,0 +1,73 @@
+{
+  "_note": "Made-up data in the documented shape of the feed, used only to test the parser. These are not real fares.",
+  "search_metadata": {
+    "id": "test0000000000000000",
+    "status": "Success",
+    "google_flights_url": "https://www.google.com/travel/flights?hl=en&gl=us&curr=USD"
+  },
+  "best_flights": [
+    {
+      "flights": [
+        {
+          "departure_airport": {"name": "Airport A", "id": "AAA", "time": "2028-03-11 08:00"},
+          "arrival_airport": {"name": "Airport B", "id": "BBB", "time": "2028-03-11 10:30"},
+          "airline": "Example Air",
+          "flight_number": "EX 101"
+        }
+      ],
+      "price": 240,
+      "type": "Round trip"
+    }
+  ],
+  "other_flights": [
+    {
+      "flights": [
+        {
+          "departure_airport": {"name": "Airport A", "id": "AAA", "time": "2028-03-11 06:00"},
+          "arrival_airport": {"name": "Airport C", "id": "CCC", "time": "2028-03-11 07:30"},
+          "airline": "Example Air",
+          "flight_number": "EX 7"
+        },
+        {
+          "departure_airport": {"name": "Airport C", "id": "CCC", "time": "2028-03-11 09:00"},
+          "arrival_airport": {"name": "Airport B", "id": "BBB", "time": "2028-03-11 11:00"},
+          "airline": "Sample Jet",
+          "flight_number": "SJ 22"
+        }
+      ],
+      "price": 180,
+      "type": "Round trip"
+    },
+    {"flights": [], "price": 150, "type": "Round trip"},
+    {
+      "flights": [
+        {
+          "departure_airport": {"name": "Airport A", "id": "AAA", "time": "2028-03-11 12:00"},
+          "arrival_airport": {"name": "Airport B", "id": "BBB", "time": "2028-03-11 14:30"},
+          "airline": "Example Air",
+          "flight_number": "EX 103"
+        }
+      ],
+      "price": "cheap",
+      "type": "Round trip"
+    },
+    {
+      "flights": [
+        {
+          "departure_airport": {"name": "Airport A", "id": "AAA", "time": "2028-03-11 15:00"},
+          "arrival_airport": {"name": "Airport B", "id": "BBB", "time": "2028-03-11 17:30"},
+          "airline": "Example Air",
+          "flight_number": "EX 105"
+        }
+      ],
+      "price": 3,
+      "type": "Round trip"
+    }
+  ],
+  "price_insights": {
+    "lowest_price": 180,
+    "price_level": "typical",
+    "typical_price_range": [170, 320],
+    "price_history": [[1700000000, 200]]
+  }
+}
