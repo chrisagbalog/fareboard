@@ -1,0 +1,58 @@
+# Example trip settings for fareboard.
+#
+# This trip is MADE UP. Copy this file to config/trip.yaml and replace the
+# values with your own. config/trip.yaml is listed in .gitignore, so your real
+# dates and home city are never uploaded.
+#
+# Never put names, reservation numbers, phone numbers, keys or passwords here.
+
+trip:
+  label: "Example cruise from Galveston"
+  origin: "Columbus, OH"
+  destination: "Port of Galveston, TX"
+  # The event you must not miss (a sailing, a wedding, a conference).
+  must_arrive_by: "2028-03-12T11:00"
+  return_starts: "2028-03-19T07:00"
+  travelers: 4
+
+# Which ways of getting there to compare. An option that does not fit the
+# route (for example a train that does not serve it) should be set to false.
+options:
+  fly:
+    enabled: true
+    home_airports: ["CMH"]
+    destination_airports: ["HOU", "IAH"]
+    nonstop_only: true
+    arrive_days_early: 1
+  auto_train:
+    enabled: false          # turn on only if a car-carrying train serves your route
+    seat_class: "coach"
+    arrive_days_early: 1
+  rental_van_round_trip:
+    enabled: true
+    seats: 12
+  rental_van_one_way:
+    enabled: true
+    seats: 12
+  own_vehicle:
+    enabled: true
+
+# Every assumption is listed here so it can be shown on the page with its source.
+assumptions:
+  # Cost per mile for your own vehicle. The IRS business rate already
+  # includes fuel and wear, so no fuel is added on top for own_vehicle.
+  own_vehicle_rate_per_mile: 0.76
+  own_vehicle_rate_source: "https://www.irs.gov/tax-professionals/standard-mileage-rates"
+  hotel_min_stars: 3
+  hotel_rooms: 1
+
+# Optional second group that shares a rental van. Costs split per group.
+shared_van:
+  enabled: false
+  extra_travelers: 0
+
+alerts:
+  # A text is sent only when the call is to buy within these windows.
+  buy_windows_days: [30, 7, 1]
+  # Warn if nothing is booked this many days before the trip.
+  unbooked_red_flag_days: 90

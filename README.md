@@ -1,1 +1,73 @@
 # fareboard
+
+Tracks the cheapest door-to-door way to get to a trip, with daily prices and a
+buy-or-wait call.
+
+Getting a group to a cruise port, a wedding or a reunion usually has several
+realistic options: fly, drive your own car, rent a van, take a train. Each one
+has a different mix of fares, fees and hidden costs, and each is priced on its
+own schedule. fareboard adds every option up as one full total, tracks how that
+total moves over time, and says when to book.
+
+> **Status: early build.** The settings file and its checks exist. Price
+> collection, the cost model and the page are not built yet. See the build plan
+> below.
+
+## How it works
+
+1. **Collectors** fetch today's prices, one small script per source.
+2. **Storage** saves each price with its date and source link.
+3. **Cost model** turns prices and assumptions into one total per option.
+4. **Analyst** reads the history and writes a Buy now, Buy soon or Wait call.
+5. **Publisher** writes one data file that a web page reads.
+6. **Scheduler** runs all of this daily on GitHub Actions.
+
+Most of this is ordinary code. A language model is used only for the written
+call, and it may only cite numbers that are already in the data.
+
+## Rules the project follows
+
+- **Real data only.** Every price is a live quote from a named vendor or a
+  figure from a published source, shown with its link and the time it was
+  collected. If a source cannot be read, the page says so and shows the last
+  real value with its date. Nothing is estimated or filled in.
+- **Name the vendor.** Every recommendation lists where the price was found.
+- **Best deal within each option first,** then compare options.
+
+## Run it for your own trip
+
+You bring your own trip, your own keys and your own running costs.
+
+```bash
+git clone https://github.com/chrisagbalog/fareboard.git
+cd fareboard
+pip install -r requirements-dev.txt
+cp config/trip.example.yaml config/trip.yaml   # then edit it
+python -m pytest -q
+```
+
+`config/trip.yaml` is ignored by git, so your real dates and home city are
+never uploaded. The example file describes a made-up trip.
+
+## Build plan
+
+| Phase | What | Status |
+| --- | --- | --- |
+| 0 | Prove each data source works | In progress |
+| 1 | Collect and store prices daily | Not started |
+| 2 | Cost model | Not started |
+| 3 | The page | Not started |
+| 4 | Analyst and alerts | Not started |
+| 5 | Thirty days unattended | Not started |
+
+Every phase ends with a security gate: a secret scan of the full history, a
+sweep for personal information, and an attack by a separate reviewer that did
+not write the code.
+
+## Security
+
+See [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

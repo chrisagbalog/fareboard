@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- fareboard: never upload real trip details or secrets ---
+# Your real trip settings stay on your machine or in a secret store.
+config/trip.yaml
+config/*.local.yaml
+.env
+.env.*
+!.env.example
+# Collected price data is stored in the database, not in the repository.
+data/

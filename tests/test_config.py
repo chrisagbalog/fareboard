@@ -1,0 +1,72 @@
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+
+from fareboard.config import ConfigError, load_settings, parse_settings
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "config" / "trip.example.yaml"
+
+
+@pytest.fixture
+def raw():
+    return yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+
+
+def test_example_file_loads():
+    settings = load_settings(EXAMPLE)
+    assert settings.trip.travelers == 4
+    assert "auto_train" not in settings.enabled_options()
+    assert "fly" in settings.enabled_options()
+
+
+def test_missing_file_explains_what_to_do(tmp_path):
+    with pytest.raises(ConfigError, match="trip.example.yaml"):
+        load_settings(tmp_path / "trip.yaml")
+
+
+def test_return_must_be_after_arrival(raw):
+    raw["trip"]["return_starts"] = raw["trip"]["must_arrive_by"]
+    with pytest.raises(ConfigError, match="after"):
+        parse_settings(raw)
+
+
+@pytest.mark.parametrize("bad", [0, -2, 2.5, "four", True])
+def test_travelers_must_be_a_positive_whole_number(raw, bad):
+    raw["trip"]["travelers"] = bad
+    with pytest.raises(ConfigError, match="travelers"):
+        parse_settings(raw)
+
+
+def test_unknown_option_is_rejected(raw):
+    raw["options"]["teleport"] = {"enabled": True}
+    with pytest.raises(ConfigError, match="teleport"):
+        parse_settings(raw)
+
+
+def test_at_least_one_option_enabled(raw):
+    for opt in raw["options"].values():
+        opt["enabled"] = False
+    with pytest.raises(ConfigError, match="At least one"):
+        parse_settings(raw)
+
+
+def test_bad_date_is_rejected(raw):
+    raw["trip"]["must_arrive_by"] = "next spring"
+    with pytest.raises(ConfigError, match="must_arrive_by"):
+        parse_settings(raw)
+
+
+def test_own_vehicle_needs_a_rate(raw):
+    broken = deepcopy(raw)
+    broken["assumptions"]["own_vehicle_rate_per_mile"] = 0
+    with pytest.raises(ConfigError, match="own_vehicle_rate_per_mile"):
+        parse_settings(broken)
+
+
+def test_settings_file_cannot_run_code(tmp_path):
+    hostile = tmp_path / "trip.yaml"
+    hostile.write_text("trip: !!python/object/apply:os.system ['echo hacked']\n")
+    with pytest.raises(yaml.YAMLError):
+        load_settings(hostile)
