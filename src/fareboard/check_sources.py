@@ -1,26 +1,43 @@
-"""Live check that the flight feed works.
+"""Live check that the flight feed and the database both work.
 
 Uses the made-up example trip and a date about two months out, so nothing
-about a real trip appears in the public run log. Costs two searches.
+about a real trip appears in the public run log. Costs one search.
+
+What it does:
+1. Reads real fares for the example trip from the flight feed.
+2. Saves the cheapest one to the database, marked as an example-trip check.
+3. Reads it back and confirms it matches.
+
+Checked on 2026-12-01: the feed's price is the total for all travelers
+(a search for two travelers returned exactly twice the one-traveler fare).
 
 Run with:  python -m fareboard.check_sources
 """
 
 from __future__ import annotations
 
+import os
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from fareboard import storage
 from fareboard.collectors import flights
 from fareboard.config import load_settings
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "trip.example.yaml"
+EXAMPLE_TRIP_LABEL = "example-trip-check"
 
 
 def notice(title: str, message: str) -> None:
     # On GitHub Actions this line becomes a note attached to the run.
+    # Titles must not contain commas: GitHub cuts the title at the first one.
     print(f"::notice title={title}::{message}")
+
+
+def fail(title: str, message: object) -> int:
+    print(f"::error title={title}::{message}")
+    return 1
 
 
 def main() -> int:
@@ -29,47 +46,52 @@ def main() -> int:
     outbound = date.today() + timedelta(days=60)
     returning = outbound + timedelta(days=7)
 
-    results = {}
     try:
-        for travelers in (1, 2):
-            params = flights.build_params(
-                fly["home_airports"],
-                fly["destination_airports"],
-                outbound,
-                returning,
-                travelers=travelers,
-                nonstop_only=bool(fly.get("nonstop_only")),
-            )
-            results[travelers] = flights.parse_response(flights.search(params), travelers)
+        params = flights.build_params(
+            fly["home_airports"],
+            fly["destination_airports"],
+            outbound,
+            returning,
+            travelers=1,
+            nonstop_only=bool(fly.get("nonstop_only")),
+        )
+        result = flights.parse_response(flights.search(params), travelers=1)
     except flights.FlightSourceError as exc:
-        print(f"::error title=Flight feed check failed::{exc}")
-        return 1
+        return fail("Flight feed check failed", exc)
 
-    one, two = results[1], results[2]
     route = f"{'/'.join(fly['home_airports'])} to {'/'.join(fly['destination_airports'])}"
     notice(
         "Flight feed",
         f"{route}, {outbound} to {returning}, nonstop={bool(fly.get('nonstop_only'))}: "
-        f"{len(one.quotes)} fares read, {one.rejected} rejected by checks.",
+        f"{len(result.quotes)} fares read, {result.rejected} rejected by checks.",
     )
-    if not one.quotes or not two.quotes:
-        print("::error title=Flight feed check failed::The feed answered but returned no usable fares.")
-        return 1
+    if not result.quotes:
+        return fail("Flight feed check failed", "The feed answered but returned no usable fares.")
 
-    best1, best2 = one.quotes[0], two.quotes[0]
+    best = result.quotes[0]
     notice(
-        "Cheapest fare, 1 traveler",
-        f"{best1.currency} {best1.price} on {', '.join(best1.airlines)} "
-        f"({' '.join(best1.flight_numbers)}), departs {best1.departs}, {best1.trip_type}.",
+        "Cheapest fare for 1 traveler",
+        f"{best.currency} {best.price} on {', '.join(best.airlines)} "
+        f"({' '.join(best.flight_numbers)}), departs {best.departs}, {best.trip_type}.",
     )
+    notice("Price insights", str(result.insights or "none returned"))
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = f"check-{os.environ.get('GITHUB_RUN_ID', 'local')}-{stamp}"
+    try:
+        stored = storage.save([storage.flight_row(best, run_id, EXAMPLE_TRIP_LABEL)])
+        read_back = storage.read_run(run_id)
+    except storage.StorageError as exc:
+        return fail("Database check failed", exc)
+
+    if len(read_back) != 1 or float(read_back[0]["price"]) != float(best.price):
+        return fail("Database check failed", "The row read back does not match the row saved.")
+    row = read_back[0]
     notice(
-        "Cheapest fare, 2 travelers",
-        f"{best2.currency} {best2.price} on {', '.join(best2.airlines)} "
-        f"({' '.join(best2.flight_numbers)}). Ratio to the 1-traveler fare: "
-        f"{best2.price / best1.price:.2f}.",
+        "Database",
+        f"Saved and read back 1 row (id {stored[0]['id']}): {row['trip_option']} / {row['cost_item']}, "
+        f"{row['currency']} {row['price']} from {row['vendor']}, marked '{row['details']['trip']}'.",
     )
-    notice("Price insights, 1 traveler", str(one.insights or "none returned"))
-    notice("Source link", one.source_url or "none returned")
     return 0
 
 

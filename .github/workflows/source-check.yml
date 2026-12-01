@@ -1,22 +1,24 @@
 name: source check
 
-# A live test that the flight price feed works. It uses the made-up example
-# trip, so nothing about a real trip appears in the public run log.
-# Each run costs two searches from the monthly plan, so it only runs when the
-# collector code changes, or when started by hand from the Actions tab.
+# A live test that the flight price feed and the database both work. It uses
+# the made-up example trip, so nothing about a real trip appears in the public
+# run log. Each run costs one search from the monthly plan, so it only runs
+# when the collector or storage code changes, or when started by hand from the
+# Actions tab.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - "src/fareboard/collectors/**"
       - "src/fareboard/check_sources.py"
+      - "src/fareboard/storage.py"
       - ".github/workflows/source-check.yml"
 
 permissions:
   contents: read
 
 jobs:
-  flight-feed:
+  live-sources:
     # Pull requests from someone else's copy of this project never get the key,
     # so the job is skipped for them.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
@@ -31,3 +33,5 @@ jobs:
         env:
           PYTHONPATH: src
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
