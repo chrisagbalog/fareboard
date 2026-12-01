@@ -43,6 +43,31 @@ HOTEL_WEEKDAY = 0
 
 OK, NO_DATA, FAULT = "ok", "no data", "fault"
 
+# Why a source had nothing, as fixed wording. The feed's own message is never
+# printed, because it can repeat a place or a date. Counts are safe to print.
+SAID_NOTHING = "the source answered that it has nothing for this search"
+EMPTY = "the source answered with an empty list"
+PAST = "the travel dates have passed"
+OVER_BUDGET = "the search limit for one run was reached"
+
+
+def failed_checks(count: int) -> str:
+    return f"{count} results came back but none passed the checks"
+
+
+class Tally:
+    """Collects the reasons a source had no data, without repeats."""
+
+    def __init__(self) -> None:
+        self.reasons: list[str] = []
+
+    def add(self, reason: str) -> None:
+        if reason not in self.reasons:
+            self.reasons.append(reason)
+
+    def text(self) -> str:
+        return "; ".join(self.reasons)
+
 
 def say(level: str, title: str, message: str) -> None:
     # On GitHub Actions this line becomes a note attached to the run.
@@ -116,20 +141,22 @@ def named_hotels(settings: Settings) -> list[str]:
 
 def collect_flights(
     settings: Settings, run_id: str, budget: Budget, today: date
-) -> tuple[str, list[dict[str, Any]]]:
+) -> tuple[str, list[dict[str, Any]], str]:
     """One search per home airport, so each airport's best fare is kept."""
     fly = settings.options["fly"]
     outbound, _, returning = trip_dates(settings, "fly")
     if outbound <= today:
-        return NO_DATA, []
+        return NO_DATA, [], PAST
     homes, destinations = fly.get("home_airports"), fly.get("destination_airports")
     if not isinstance(homes, list) or not isinstance(destinations, list):
         raise ConfigError("'fly' needs 'home_airports' and 'destination_airports' lists.")
 
     rows: list[dict[str, Any]] = []
     status = NO_DATA
+    why = Tally()
     for home in homes:
         if not budget.spend():
+            why.add(OVER_BUDGET)
             break
         try:
             params = flights.build_params(
@@ -145,25 +172,31 @@ def collect_flights(
         try:
             result = flights.parse_response(flights.search(params), settings.trip.travelers)
         except flights.NoFlightPrices:
-            continue                          # usually: fares not on sale yet
+            why.add(SAID_NOTHING)             # usually: fares not on sale yet
+            continue
         except flights.FlightSourceError:
             status = FAULT
             continue
-        for quote in result.quotes[:ROWS_KEPT_PER_SEARCH]:
-            if quote.source_url:              # a price with no link cannot be checked
-                rows.append(storage.flight_row(quote, run_id, settings.trip.label))
+        # A price with no link cannot be checked, so it is not kept.
+        kept = [q for q in result.quotes[:ROWS_KEPT_PER_SEARCH] if q.source_url]
+        if not kept:
+            unusable = result.rejected + len(result.quotes)
+            why.add(failed_checks(unusable) if unusable else EMPTY)
+        rows.extend(storage.flight_row(quote, run_id, settings.trip.label) for quote in kept)
     if rows and status != FAULT:
         status = OK
-    return status, rows
+    return status, rows, why.text()
 
 
 def collect_hotels(
     settings: Settings, run_id: str, budget: Budget, today: date
-) -> tuple[str, list[dict[str, Any]]]:
+) -> tuple[str, list[dict[str, Any]], str]:
     """The night or nights before the event, for options that arrive early."""
     check_in, check_out, _ = trip_dates(settings, "fly")
-    if check_in == check_out or check_in <= today:
-        return NO_DATA, []
+    if check_in == check_out:
+        return NO_DATA, [], "no hotel night is needed"
+    if check_in <= today:
+        return NO_DATA, [], PAST
     adults, ages = hotel_guests(settings)
     query = settings.assumptions.get("hotel_search") or f"hotels near {settings.trip.destination}"
     try:
@@ -173,32 +206,38 @@ def collect_hotels(
     except ValueError:
         raise ConfigError("The hotel settings failed a check (search text, guests or stars).") from None
     if not budget.spend():
-        return NO_DATA, []
+        return NO_DATA, [], OVER_BUDGET
     try:
         result = hotels.parse_response(hotels.search(params), check_in, check_out, adults, len(ages))
     except hotels.NoHotelPrices:
-        return NO_DATA, []
+        return NO_DATA, [], SAID_NOTHING
     except hotels.HotelSourceError:
-        return FAULT, []
+        return FAULT, [], ""
     rows = [
         storage.hotel_row(quote, run_id, settings.trip.label)
         for quote in result.quotes[:ROWS_KEPT_PER_SEARCH]
     ]
-    return (OK if rows else NO_DATA), rows
+    if rows:
+        return OK, rows, ""
+    return NO_DATA, [], failed_checks(result.rejected) if result.rejected else EMPTY
 
 
 def collect_named_hotels(
     settings: Settings, run_id: str, budget: Budget, today: date
-) -> tuple[str, list[dict[str, Any]]]:
+) -> tuple[str, list[dict[str, Any]], str]:
     """One search per hotel the person named. Same night and guests as above."""
     names = named_hotels(settings)
     check_in, check_out, _ = trip_dates(settings, "fly")
-    if not names or check_in == check_out or check_in <= today:
-        return NO_DATA, []
+    if not names or check_in == check_out:
+        return NO_DATA, [], "no hotel night is needed"
+    if check_in <= today:
+        return NO_DATA, [], PAST
     adults, ages = hotel_guests(settings)
 
     rows: list[dict[str, Any]] = []
     status = NO_DATA
+    why = Tally()
+    missing = 0
     for name in names:
         try:
             # No star filter here: the person chose this hotel on purpose.
@@ -206,20 +245,27 @@ def collect_named_hotels(
         except ValueError:
             raise ConfigError("The hotel settings failed a check (hotel name or guests).") from None
         if not budget.spend():
+            why.add(OVER_BUDGET)
             break
         try:
             result = hotels.parse_response(hotels.search(params), check_in, check_out, adults, len(ages))
         except hotels.NoHotelPrices:
+            why.add(SAID_NOTHING)
+            missing += 1
             continue
         except hotels.HotelSourceError:
             status = FAULT
             continue
         quote = hotels.pick_named(result, name)
-        if quote is not None:
-            rows.append(storage.hotel_row(quote, run_id, settings.trip.label, requested=name))
+        if quote is None:
+            missing += 1
+            continue
+        rows.append(storage.hotel_row(quote, run_id, settings.trip.label, requested=name))
+    if missing:
+        why.add(f"{missing} of {len(names)} named hotels had no matching price")
     if rows and status != FAULT:
         status = OK
-    return status, rows
+    return status, rows, why.text()
 
 
 def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = None) -> int:
@@ -242,15 +288,17 @@ def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = No
     rows: list[dict[str, Any]] = []
     faults = 0
     for name, job in jobs:
-        status, found = job(settings, run_id, budget, today)
+        status, found, why = job(settings, run_id, budget, today)
         rows.extend(found)
+        reason = f" Reason: {why}." if why else ""
         if status == FAULT:
             faults += 1
             say("error", f"{name} source", "The source could not be read. Details are kept out of this public log.")
         elif status == NO_DATA:
-            say("warning", f"{name} source", "No prices available today. Nothing was saved for this source.")
+            say("warning", f"{name} source", f"No prices available today. Nothing was saved for this source.{reason}")
         else:
-            say("notice", f"{name} source", f"{len(found)} prices read.")
+            # A source can be partly empty, for example one named hotel missing.
+            say("notice", f"{name} source", f"{len(found)} prices read.{reason}")
 
     try:
         saved = storage.save(rows)
