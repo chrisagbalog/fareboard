@@ -1,0 +1,392 @@
+"""Add stored prices up into one door-to-door total per travel option.
+
+This is plain arithmetic on real rows. Nothing here fetches a price, guesses
+one, or fills a gap: when a needed price or figure is missing, the option is
+marked incomplete and says what is missing, and no total is given.
+
+Every line in a total keeps the vendor or publisher, a link where the price
+can be booked or checked, and when it was read. The link is only kept if it is
+a plain https address; text from a feed or a file is never trusted as a link.
+
+The cost items each option needs:
+
+  fly                    airfare, hotel_stay, bag_fees, home airport parking
+                         or ride (airport_parking / airport_ride),
+                         airport_transfer, meals
+  auto_train             coach_fares and vehicle_fee for each leg, hotel_stay,
+                         local driving at the mileage rate, port parking, meals
+  rental_van_round_trip  rental_total (per size), gas, tolls, port parking,
+                         meals
+  rental_van_one_way     rental_total out and back (per size), hotel_stay,
+                         ride out and back, gas, tolls, meals
+  own_vehicle            miles at the mileage rate, tolls, port parking, meals
+
+Published figures used by several options are filed under 'shared':
+port_parking (per_day), gas_price (per_gallon, one row per region),
+meal_allowance (per_person_day) and tolls (total).
+"""
+
+from __future__ import annotations
+
+import math
+import urllib.parse
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from fareboard.config import RENTAL_OPTIONS, VEHICLE_SIZES, Settings
+
+STALE_DAYS = 14
+# The friends switch only applies to vans that can carry two families.
+SHAREABLE_SIZES = ("15_passenger", "12_passenger")
+TEST_TRIP = "example-trip-check"
+
+
+@dataclass(frozen=True)
+class Line:
+    """One part of a total, with where it came from."""
+
+    label: str
+    amount: float
+    vendor: str
+    link: str
+    read_on: str          # the day the price or figure was read, as 2028-01-15
+    stale: bool = False
+    note: str = ""
+
+
+@dataclass
+class OptionTotal:
+    option: str
+    vehicle_size: str | None
+    lines: list[Line] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+    shared_with_friends: bool = False
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing
+
+    @property
+    def total(self) -> float | None:
+        """The door-to-door total, or None while anything is missing."""
+        if self.missing:
+            return None
+        return round(sum(line.amount for line in self.lines), 2)
+
+    @property
+    def stale(self) -> bool:
+        return any(line.stale for line in self.lines)
+
+
+# ---- Reading rows ---------------------------------------------------------
+
+def safe_link(value: Any) -> str:
+    """A plain https link, or "" if the value is not one."""
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return ""
+    if any(c in value for c in '"<> \n\r\t') or not value.isprintable():
+        return ""
+    try:
+        host = urllib.parse.urlsplit(value).hostname
+    except ValueError:
+        return ""
+    return value if host and "." in host else ""
+
+
+def _details(row: dict[str, Any]) -> dict[str, Any]:
+    details = row.get("details")
+    return details if isinstance(details, dict) else {}
+
+
+def _read_day(row: dict[str, Any]) -> date | None:
+    """The day a person read the price, or the day the feed was read."""
+    for value in (_details(row).get("read_on"), row.get("collected_at")):
+        if value:
+            try:
+                return datetime.fromisoformat(str(value).replace("Z", "+00:00")).date()
+            except ValueError:
+                continue
+    return None
+
+
+def usable_rows(rows: list[dict[str, Any]], trip_label: str) -> list[dict[str, Any]]:
+    """Rows for this trip only, never the made-up example trip's test rows."""
+    kept = []
+    for row in rows:
+        trip = _details(row).get("trip")
+        if trip == TEST_TRIP or trip != trip_label:
+            continue
+        price = row.get("price")
+        try:
+            price = float(price)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(price) or price <= 0 or _read_day(row) is None:
+            continue
+        kept.append({**row, "price": price})
+    return kept
+
+
+def _matches(row: dict[str, Any], option: str, items: tuple[str, ...], **want: Any) -> bool:
+    if row.get("trip_option") != option or row.get("cost_item") not in items:
+        return False
+    details = _details(row)
+    return all(details.get(key) == value for key, value in want.items())
+
+
+def _latest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the newest reading of each price.
+
+    A feed price (flights, hotels) counts only from the newest day the feed
+    was read, so a fare that has gone away does not linger. A hand-read price
+    is kept per vendor, size and leg until a newer reading replaces it.
+    """
+    feed = [r for r in rows if _details(r).get("read_by") != "person"]
+    hand = [r for r in rows if _details(r).get("read_by") == "person"]
+    kept: list[dict[str, Any]] = []
+    if feed:
+        newest = max(_read_day(r) for r in feed)
+        kept += [r for r in feed if _read_day(r) == newest]
+    newest_by_key: dict[tuple, dict[str, Any]] = {}
+    for row in hand:
+        d = _details(row)
+        key = (row.get("cost_item"), row.get("vendor"), d.get("vehicle_size"), d.get("leg"), d.get("region"))
+        old = newest_by_key.get(key)
+        if old is None or (_read_day(row), row.get("id", 0)) >= (_read_day(old), old.get("id", 0)):
+            newest_by_key[key] = row
+    return kept + list(newest_by_key.values())
+
+
+def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], **want: Any) -> dict[str, Any] | None:
+    candidates = _latest([r for r in rows if _matches(r, option, items, **want)])
+    candidates = [r for r in candidates if safe_link(r.get("source_url"))]
+    if not candidates:
+        return None
+    return min(candidates, key=lambda r: (r["price"], str(r.get("vendor"))))
+
+
+def _is_stale(row: dict[str, Any], today: date) -> bool:
+    if _details(row).get("read_by") != "person":
+        return False
+    day = _read_day(row)
+    return day is None or (today - day).days > STALE_DAYS
+
+
+def _line(row: dict[str, Any], label: str, today: date, amount: float | None = None, note: str = "") -> Line:
+    day = _read_day(row)
+    return Line(
+        label=label,
+        amount=round(row["price"] if amount is None else amount, 2),
+        vendor=str(row.get("vendor", "")),
+        link=safe_link(row.get("source_url")),
+        read_on=day.isoformat() if day else "",
+        stale=_is_stale(row, today),
+        note=note,
+    )
+
+
+# ---- Building totals ------------------------------------------------------
+
+class _Builder:
+    def __init__(self, result: OptionTotal, rows: list[dict[str, Any]], today: date, split: int = 1):
+        self.result = result
+        self.rows = rows
+        self.today = today
+        self.split = split
+
+    def quote(self, label: str, option: str, items: tuple[str, ...], shared_cost: bool = False,
+              note: str = "", **want: Any) -> None:
+        """Add the cheapest current price for an item, or note it as missing."""
+        row = cheapest(self.rows, option, items, **want)
+        if row is None:
+            self.result.missing.append(label)
+            return
+        amount = row["price"]
+        if shared_cost and self.split > 1:
+            amount = amount / self.split
+            note = (note + " " if note else "") + f"Split evenly between {self.split} families."
+        self.result.lines.append(_line(row, label, self.today, amount, note))
+
+    def rate(self, label: str, item: str, quantity: float | None, quantity_text: str,
+             shared_cost: bool = False, note: str = "", **want: Any) -> None:
+        """Add a published rate times a quantity, or note what is missing."""
+        if quantity is None:
+            self.result.missing.append(f"{label} ({quantity_text} not set)")
+            return
+        row = cheapest(self.rows, "shared", (item,), **want)
+        if row is None:
+            self.result.missing.append(label)
+            return
+        amount = row["price"] * quantity
+        if shared_cost and self.split > 1:
+            amount = amount / self.split
+            note = (note + " " if note else "") + f"Split evenly between {self.split} families."
+        text = f"{quantity_text}: {quantity:g} at {row['price']:.2f}."
+        self.result.lines.append(_line(row, label, self.today, amount, f"{text} {note}".strip()))
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
+
+
+def _figure(settings: Settings, key: str) -> dict[str, Any]:
+    value = settings.assumptions.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def parking_days(settings: Settings) -> int:
+    """Days parked at the port, counting the day you arrive and the day you leave."""
+    return (settings.trip.return_starts.date() - settings.trip.must_arrive_by.date()).days + 1
+
+
+def hotel_check_in(settings: Settings, option: str) -> str:
+    """The night a hotel is needed: the day the option arrives before the event.
+
+    An option without 'arrive_days_early' arrives the day before, which is why
+    it needs a hotel at all.
+    """
+    early = settings.options.get(option, {}).get("arrive_days_early", 1)
+    if isinstance(early, bool) or not isinstance(early, int) or not 0 <= early <= 7:
+        early = 1
+    return (settings.trip.must_arrive_by.date() - timedelta(days=early)).isoformat()
+
+
+def meal_days(settings: Settings, option: str) -> float | None:
+    return _number(_figure(settings, "meal_days").get(option))
+
+
+def _meals(b: _Builder, settings: Settings, option: str) -> None:
+    days = meal_days(settings, option)
+    people_days = None if days is None else days * settings.trip.travelers
+    b.rate("Meals", "meal_allowance", people_days, "Traveler-days",
+           note="Published daily meal allowance; your own family only.")
+
+
+def _gas(b: _Builder, settings: Settings, size: str) -> None:
+    """Gas for the drive: miles in each region / published mpg x that region's price."""
+    miles = _figure(settings, "drive_miles").get("by_region")
+    mpg_entry = _figure(settings, "van_mpg").get(size)
+    mpg = _number(mpg_entry.get("value")) if isinstance(mpg_entry, dict) else None
+    mpg_link = safe_link(mpg_entry.get("source_url")) if isinstance(mpg_entry, dict) else ""
+    if mpg is None or not mpg_link:
+        b.result.missing.append("Gas (no published fuel economy for this vehicle)")
+        return
+    if not isinstance(miles, dict) or not miles:
+        b.result.missing.append("Gas (drive miles not set)")
+        return
+    for region, region_miles in miles.items():
+        gallons = None if _number(region_miles) is None else _number(region_miles) / mpg
+        b.rate(f"Gas, {region.replace('_', ' ')}", "gas_price", gallons, "Gallons", shared_cost=True,
+               note=f"{region_miles} miles at {mpg:g} mpg, published at {mpg_link}", region=region)
+
+
+def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
+                 size: str | None = None, friends: bool = False,
+                 today: date | None = None) -> OptionTotal:
+    """One total for one option (and one van size for the rental options)."""
+    today = today or datetime.now(timezone.utc).date()
+    shared_van = bool(friends and size in SHAREABLE_SIZES)
+    result = OptionTotal(option=option, vehicle_size=size, shared_with_friends=shared_van)
+    b = _Builder(result, rows, today, split=2 if shared_van else 1)
+    t = settings.trip.travelers
+    days = parking_days(settings)
+    irs = _number(settings.assumptions.get("own_vehicle_rate_per_mile"))
+
+    if option == "fly":
+        b.quote("Airfare", "fly", ("airfare",))
+        if result.lines and result.lines[-1].label == "Airfare":
+            row = cheapest(rows, "fly", ("airfare",))
+            if row and row.get("travelers") != t:
+                result.lines.pop()
+                result.missing.append(f"Airfare for {t} travelers")
+        b.quote("Hotel night", "fly", ("hotel_stay",), check_in=hotel_check_in(settings, "fly"))
+        b.quote("Checked bags", "fly", ("bag_fees",))
+        b.quote("Home airport parking or ride", "fly", ("airport_parking", "airport_ride"))
+        b.quote("Airport to port and back", "fly", ("airport_transfer",))
+        _meals(b, settings, option)
+
+    elif option == "auto_train":
+        for leg, word in (("outbound", "out"), ("return", "home")):
+            b.quote(f"Train fares, {word}", "auto_train", ("coach_fares",), leg=leg)
+            b.quote(f"Vehicle fee, {word}", "auto_train", ("vehicle_fee",), leg=leg)
+        b.quote("Hotel night", "fly", ("hotel_stay",), check_in=hotel_check_in(settings, option),
+                note="Hotel prices are collected once and shared by every option that stays that night.")
+        local = _number(_figure(settings, "auto_train_drive_miles").get("value"))
+        _mileage(b, settings, "Local driving", local, irs)
+        b.rate("Port parking", "port_parking", days, "Days")
+        _meals(b, settings, option)
+
+    elif option == "rental_van_round_trip":
+        b.quote("Van rental, round trip", option, ("rental_total",), shared_cost=True,
+                vehicle_size=size, leg="round_trip")
+        _gas(b, settings, size)
+        b.quote("Tolls", "shared", ("tolls",), shared_cost=True)
+        b.rate("Port parking", "port_parking", days, "Days", shared_cost=True)
+        _meals(b, settings, option)
+
+    elif option == "rental_van_one_way":
+        b.quote("Van rental, out", option, ("rental_total",), shared_cost=True,
+                vehicle_size=size, leg="outbound")
+        b.quote("Van rental, home", option, ("rental_total",), shared_cost=True,
+                vehicle_size=size, leg="return")
+        b.quote("Hotel night", "fly", ("hotel_stay",), check_in=hotel_check_in(settings, option),
+                note="Hotel prices are collected once and shared by every option that stays that night.")
+        b.quote("Ride, hotel to port", option, ("ride",), leg="outbound")
+        b.quote("Ride, port to rental counter", option, ("ride",), leg="return")
+        _gas(b, settings, size)
+        b.quote("Tolls", "shared", ("tolls",), shared_cost=True)
+        _meals(b, settings, option)
+
+    elif option == "own_vehicle":
+        miles = _number(_figure(settings, "drive_miles").get("total"))
+        _mileage(b, settings, "Driving", miles, irs)
+        b.quote("Tolls", "shared", ("tolls",))
+        b.rate("Port parking", "port_parking", days, "Days")
+        _meals(b, settings, option)
+
+    else:
+        raise ValueError(f"Unknown option {option!r}.")
+    return result
+
+
+def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, rate: float | None) -> None:
+    """Miles at the published per-mile rate from the settings, which already covers gas and wear."""
+    link = safe_link(settings.assumptions.get("own_vehicle_rate_source"))
+    if miles is None:
+        b.result.missing.append(f"{label} (miles not set)")
+        return
+    if rate is None or not link:
+        b.result.missing.append(f"{label} (mileage rate or its source not set)")
+        return
+    b.result.lines.append(Line(
+        label=label, amount=round(miles * rate, 2), vendor="Published mileage rate", link=link,
+        read_on="", note=f"{miles:g} miles at {rate:.2f} a mile. Covers gas and wear, so no gas is added.",
+    ))
+
+
+def build_all(settings: Settings, rows: list[dict[str, Any]], friends: bool = False,
+              today: date | None = None) -> list[OptionTotal]:
+    """Totals for every enabled option, one per van size for the rental options."""
+    rows = usable_rows(rows, settings.trip.label)
+    results = []
+    for option in settings.enabled_options():
+        if option in RENTAL_OPTIONS:
+            sizes = settings.options[option].get("vehicle_sizes") or []
+            for size in sizes:
+                if size not in VEHICLE_SIZES:
+                    continue
+                # A minivan holds one family, so the friends switch hides it.
+                if friends and size not in SHAREABLE_SIZES:
+                    continue
+                results.append(build_option(settings, rows, option, size, friends, today))
+        else:
+            results.append(build_option(settings, rows, option, None, friends, today))
+    return results
+
+
+def cheapest_complete(results: list[OptionTotal]) -> OptionTotal | None:
+    complete = [r for r in results if r.total is not None]
+    return min(complete, key=lambda r: r.total) if complete else None

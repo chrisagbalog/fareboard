@@ -9,7 +9,7 @@ create table public.price_observations (
   run_id        text not null,
   trip_option   text not null check (trip_option in (
                   'fly', 'auto_train', 'rental_van_round_trip',
-                  'rental_van_one_way', 'own_vehicle')),
+                  'rental_van_one_way', 'own_vehicle', 'shared')),
   cost_item     text not null,
   vendor        text not null,
   price         numeric(10,2) not null check (price > 0 and price < 100000),

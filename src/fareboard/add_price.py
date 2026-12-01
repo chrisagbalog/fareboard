@@ -38,15 +38,19 @@ from typing import Any
 
 from fareboard import storage
 from fareboard.collect import read_settings, say
-from fareboard.config import KNOWN_OPTIONS, VEHICLE_SIZES, ConfigError, Settings
+from fareboard.config import STORED_OPTIONS, VEHICLE_SIZES, ConfigError, Settings
 
 MAX_PRICES_PER_RUN = 40
 ITEM_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
 LEGS = ("round_trip", "outbound", "return")
+# How a published figure is counted. "total" is a whole price; the others are
+# rates the cost model multiplies by miles, days or travelers.
+UNITS = ("total", "per_gallon", "per_day", "per_person_day")
+REGION_PATTERN = re.compile(r"^[a-z][a-z_]{1,29}$")
 # The only fields a hand-read price may carry.
 ALLOWED = {
     "option", "item", "vendor", "price", "source_url", "travelers",
-    "vehicle_size", "leg", "note", "read_on",
+    "vehicle_size", "leg", "note", "read_on", "unit", "region",
 }
 
 
@@ -79,8 +83,8 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
         raise EntryError(f"{len(unknown)} unknown field(s){named}.")
 
     option = entry.get("option")
-    if option not in KNOWN_OPTIONS:
-        raise EntryError(f"'option' must be one of: {', '.join(KNOWN_OPTIONS)}.")
+    if option not in STORED_OPTIONS:
+        raise EntryError(f"'option' must be one of: {', '.join(STORED_OPTIONS)}.")
     item = entry.get("item")
     if not isinstance(item, str) or not ITEM_PATTERN.match(item):
         raise EntryError("'item' must be a short name in lower case, like coach_fares or rental_total.")
@@ -107,6 +111,12 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
     leg = entry.get("leg")
     if leg is not None and leg not in LEGS:
         raise EntryError(f"'leg' must be one of: {', '.join(LEGS)}.")
+    unit = entry.get("unit", "total")
+    if unit not in UNITS:
+        raise EntryError(f"'unit' must be one of: {', '.join(UNITS)}.")
+    region = entry.get("region")
+    if region is not None and (not isinstance(region, str) or not REGION_PATTERN.match(region)):
+        raise EntryError("'region' must be a short name in lower case, like east_coast.")
 
     read_on = entry.get("read_on")
     if read_on is not None:
@@ -137,6 +147,8 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
             "leg": leg,
             "note": _text(entry.get("note"), "note", 300, required=False),
             "read_on": read_on,
+            "unit": unit,
+            "region": region,
         },
     }
     storage.check_row(row)
@@ -162,13 +174,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Save prices that a person read by hand.")
     parser.add_argument("--config", help="Path to a settings file. Default: the TRIP_SETTINGS variable.")
     parser.add_argument("--file", help="A JSON file holding a list of prices.")
-    parser.add_argument("--option", choices=KNOWN_OPTIONS)
+    parser.add_argument("--option", choices=STORED_OPTIONS)
     parser.add_argument("--item")
     parser.add_argument("--vendor")
     parser.add_argument("--price", type=float)
     parser.add_argument("--source-url")
     parser.add_argument("--vehicle-size", choices=VEHICLE_SIZES)
     parser.add_argument("--leg", choices=LEGS)
+    parser.add_argument("--unit", choices=UNITS)
+    parser.add_argument("--region")
     parser.add_argument("--note")
     parser.add_argument("--read-on", help="The day the price was read, if not today. Like 2028-01-15.")
     parser.add_argument("--check-only", action="store_true", help="Check the prices but do not save them.")
@@ -195,6 +209,7 @@ def _main(args: argparse.Namespace) -> int:
                 "price": args.price, "source_url": args.source_url,
                 "vehicle_size": args.vehicle_size, "leg": args.leg,
                 "note": args.note, "read_on": args.read_on,
+                "unit": args.unit, "region": args.region,
             }
             entries = [{key: value for key, value in single.items() if value is not None}]
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
