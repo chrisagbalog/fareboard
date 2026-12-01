@@ -145,7 +145,11 @@ def parse_response(
     quotes: list[HotelQuote] = []
     rejected = 0
     properties = payload.get("properties")
-    for item in properties if isinstance(properties, list) else []:
+    if not isinstance(properties, list):
+        # A search for one hotel by name can come back as that hotel's own
+        # record instead of a list. Treat it as a list of one.
+        properties = [payload] if payload.get("name") and payload.get("total_rate") else []
+    for item in properties:
         if not isinstance(item, dict):
             rejected += 1
             continue
@@ -197,6 +201,30 @@ def parse_response(
     return HotelSearchResult(
         quotes=tuple(quotes), rejected=rejected, source_url=source_url, search_id=search_id
     )
+
+
+def _words(text: str) -> str:
+    """Lower-case letters and digits only, single-spaced, for comparing names."""
+    kept = "".join(ch.lower() if ch.isalnum() else " " for ch in str(text))
+    return " ".join(kept.split())
+
+
+def pick_named(result: HotelSearchResult, wanted: str) -> HotelQuote | None:
+    """The quote for the hotel the person asked for, or None.
+
+    A search by name also returns nearby hotels. Only a result whose name
+    matches the name asked for is kept: the feed's name must appear inside the
+    name asked for, or the other way round. If nothing matches, the answer is
+    "no price today". Another hotel's price is never used in its place.
+    """
+    target = _words(wanted)
+    if len(target) < 4:
+        return None
+    for quote in result.quotes:
+        name = _words(quote.name)
+        if len(name) >= 4 and (name in target or target in name):
+            return quote
+    return None
 
 
 def search(params: dict[str, str], timeout: int = 60) -> dict[str, Any]:

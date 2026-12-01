@@ -32,7 +32,9 @@ from fareboard.config import ConfigError, Settings, load_settings, parse_setting
 SETTINGS_ENV = "TRIP_SETTINGS"
 
 # Guards on spending. The free plan allows 250 searches a month.
-MAX_SEARCHES_PER_RUN = 6
+MAX_SEARCHES_PER_RUN = 8
+# Hotels a person names are searched one at a time, so the list is kept short.
+MAX_NAMED_HOTELS = 3
 # Only the cheapest few results of each search are kept, so the history stays
 # small. The cheapest real price is what the cost model needs.
 ROWS_KEPT_PER_SEARCH = 10
@@ -97,6 +99,19 @@ def hotel_guests(settings: Settings) -> tuple[int, list[int]]:
     if isinstance(adults, bool) or not isinstance(adults, int) or adults < 1:
         raise ConfigError("'hotel_adults' must be a whole number of 1 or more.")
     return adults, ages
+
+
+def named_hotels(settings: Settings) -> list[str]:
+    """Hotels the person asked to track by name, from 'hotel_names'."""
+    names = settings.assumptions.get("hotel_names") or []
+    if not isinstance(names, list) or len(names) > MAX_NAMED_HOTELS:
+        raise ConfigError(f"'hotel_names' must be a list of up to {MAX_NAMED_HOTELS} hotel names.")
+    cleaned = []
+    for name in names:
+        if not isinstance(name, str) or not 4 <= len(name.strip()) <= 120:
+            raise ConfigError("Each entry in 'hotel_names' must be a hotel name of 4 to 120 characters.")
+        cleaned.append(name.strip())
+    return cleaned
 
 
 def collect_flights(
@@ -172,6 +187,41 @@ def collect_hotels(
     return (OK if rows else NO_DATA), rows
 
 
+def collect_named_hotels(
+    settings: Settings, run_id: str, budget: Budget, today: date
+) -> tuple[str, list[dict[str, Any]]]:
+    """One search per hotel the person named. Same night and guests as above."""
+    names = named_hotels(settings)
+    check_in, check_out, _ = trip_dates(settings, "fly")
+    if not names or check_in == check_out or check_in <= today:
+        return NO_DATA, []
+    adults, ages = hotel_guests(settings)
+
+    rows: list[dict[str, Any]] = []
+    status = NO_DATA
+    for name in names:
+        try:
+            # No star filter here: the person chose this hotel on purpose.
+            params = hotels.build_params(name, check_in, check_out, adults, ages)
+        except ValueError:
+            raise ConfigError("The hotel settings failed a check (hotel name or guests).") from None
+        if not budget.spend():
+            break
+        try:
+            result = hotels.parse_response(hotels.search(params), check_in, check_out, adults, len(ages))
+        except hotels.NoHotelPrices:
+            continue
+        except hotels.HotelSourceError:
+            status = FAULT
+            continue
+        quote = hotels.pick_named(result, name)
+        if quote is not None:
+            rows.append(storage.hotel_row(quote, run_id, settings.trip.label, requested=name))
+    if rows and status != FAULT:
+        status = OK
+    return status, rows
+
+
 def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = None) -> int:
     today = today or datetime.now(timezone.utc).date()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -186,6 +236,8 @@ def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = No
         )
         if hotels_due:
             jobs.append(("hotels", collect_hotels))
+            if named_hotels(settings):
+                jobs.append(("named hotels", collect_named_hotels))
 
     rows: list[dict[str, Any]] = []
     faults = 0

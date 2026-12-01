@@ -184,3 +184,40 @@ def test_arrive_days_early_must_be_sane(raw):
     raw["options"]["fly"]["arrive_days_early"] = 30
     with pytest.raises(ConfigError):
         collect.trip_dates(parse_settings(raw), "fly")
+
+
+def test_named_hotels_are_searched_one_each_and_matched_by_name(raw, world):
+    raw["assumptions"]["hotel_names"] = ["Sample Suites Example City", "Hotel That Is Not There"]
+    assert collect.run(parse_settings(raw), today=A_MONDAY) == 0
+    hotel_searches = [p for p in world["searches"] if p["engine"] == "google_hotels"]
+    assert [p["q"] for p in hotel_searches[1:]] == ["Sample Suites Example City", "Hotel That Is Not There"]
+    # The person chose these hotels, so the star filter is not applied to them.
+    assert "hotel_class" in hotel_searches[0] and "hotel_class" not in hotel_searches[1]
+    named = [row for row in world["saved"] if row["details"].get("requested_hotel")]
+    # Only the hotel that was found by name is saved. The other is never
+    # replaced by a different hotel's price.
+    assert [(row["vendor"], row["details"]["requested_hotel"]) for row in named] == [
+        ("Sample Suites", "Sample Suites Example City")
+    ]
+
+
+def test_named_hotels_follow_the_weekly_hotel_schedule(raw, world):
+    raw["assumptions"]["hotel_names"] = ["Sample Suites Example City"]
+    collect.run(parse_settings(raw), today=A_TUESDAY)
+    assert [p["engine"] for p in world["searches"]] == ["google_flights"]
+
+
+def test_named_hotels_stay_out_of_the_public_log(raw, world, capsys):
+    raw["assumptions"]["hotel_names"] = ["Sample Suites Quuxville"]
+    collect.run(parse_settings(raw), hotels_mode="always", today=A_TUESDAY)
+    out = capsys.readouterr().out
+    assert "named hotels source" in out
+    for private in ("Sample", "Quuxville", "150"):
+        assert private not in out
+
+
+@pytest.mark.parametrize("value", ["Sample Suites", ["a", "b", "c", "d"], ["abc"], [42], ["x" * 121]])
+def test_bad_named_hotel_settings_are_rejected(raw, value):
+    raw["assumptions"]["hotel_names"] = value
+    with pytest.raises(ConfigError):
+        collect.named_hotels(parse_settings(raw))

@@ -129,12 +129,15 @@ def flight_row(quote: Any, run_id: str, trip_label: str) -> dict[str, Any]:
     }
 
 
-def hotel_row(quote: Any, run_id: str, trip_label: str, trip_option: str = "fly") -> dict[str, Any]:
+def hotel_row(
+    quote: Any, run_id: str, trip_label: str, trip_option: str = "fly", requested: str = ""
+) -> dict[str, Any]:
     """Turn one hotel quote into a history row.
 
     A hotel night belongs to whichever travel option needs it. It is filed
     under `trip_option`, and the cost model can reuse it for other options
-    that stay the same night.
+    that stay the same night. `requested` is the name a person asked to track,
+    when the quote came from a search for one named hotel.
     """
     return {
         "run_id": run_id,
@@ -159,6 +162,7 @@ def hotel_row(quote: Any, run_id: str, trip_label: str, trip_option: str = "fly"
             "rating": quote.rating,
             "sponsored": quote.sponsored,
             "hotel_url": quote.hotel_url,
+            "requested_hotel": requested,
             "search_id": quote.search_id,
             "quote_collected_at": quote.collected_at,
         },

@@ -139,3 +139,30 @@ def test_hotel_quote_becomes_a_valid_row():
     assert row["vendor"] == "Sample Suites" and row["price"] == 150.0
     assert row["travelers"] == 4
     assert row["details"]["rooms"] == 1
+
+
+def test_a_single_hotel_record_is_read_as_a_list_of_one():
+    record = {**SAMPLE["properties"][0], "search_metadata": SAMPLE["search_metadata"]}
+    result = hotels.parse_response(record, IN, OUT, adults=2)
+    assert [q.name for q in result.quotes] == ["Sample Suites"]
+
+
+@pytest.mark.parametrize(
+    "wanted, found",
+    [
+        ("Sample Suites", "Sample Suites"),
+        ("sample suites, Example City", "Sample Suites"),     # person adds the city
+        ("Example Harbor", "Example Harbor Hotel"),           # feed's name is longer
+        ("Another Hotel Entirely", None),
+        ("Sam", None),                                        # too short to trust
+    ],
+)
+def test_pick_named_only_returns_the_hotel_asked_for(wanted, found):
+    quote = hotels.pick_named(parse(), wanted)
+    assert (quote.name if quote else None) == found
+
+
+def test_named_row_records_what_was_asked_for():
+    row = storage.hotel_row(parse().quotes[1], "run-9", "t", requested="Sample Suites Example City")
+    storage.check_row(row)
+    assert row["details"]["requested_hotel"] == "Sample Suites Example City"

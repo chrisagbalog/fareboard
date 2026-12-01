@@ -56,10 +56,10 @@ anything.
 - **Ask before anything that cannot be undone:** deleting files, branches or
   data, rewriting history, or changing repository settings.
 - **Spending:** the price feed's free plan allows 250 searches a month. The
-  daily run uses one flight search per home airport each day and one hotel
-  search a week, and is capped at 6 searches a run. The live source check
-  costs two searches per run and only runs when collector or storage code
-  changes. Do not add anything that runs searches on every push.
+  daily run uses one flight search per home airport each day, and once a
+  week one hotel search plus one for each hotel named in `hotel_names` (up to
+  3). It is capped at 8 searches a run. The live source check costs three
+  searches per run and only runs when collector or storage code changes. Do not add anything that runs searches on every push.
 - **Pin everything.** Python packages are pinned to exact versions. GitHub
   Actions are pinned to a full commit SHA with the version in a comment. Look
   up the current release before adding one; do not rely on memory.
@@ -115,6 +115,9 @@ PYTHONPATH=src python -m fareboard.collect --config config/trip.yaml   # one dai
   stay total is the feed's own figure; it is never worked out from a nightly
   rate. A hotel night is filed under the `fly` option and reused by any other
   option that stays the same night.
+- **A hotel tracked by name is never swapped for another.** A search by name
+  also returns nearby hotels. Only a result whose name matches is kept; with
+  no match the answer is "no price today".
 - **The daily run's log is public.** It prints counts and plain statuses only:
   never a place, a date, a price or the text of a feed error. A test enforces
   this; keep it passing.
