@@ -140,7 +140,7 @@ def _latest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     A feed price (flights, hotels) counts only from the newest day the feed
     was read, so a fare that has gone away does not linger. A hand-read price
-    is kept per vendor, size and leg until a newer reading replaces it.
+    is kept per vendor, size and leg until a newer day's reading replaces it.
     """
     feed = [r for r in rows if _details(r).get("read_by") != "person"]
     hand = [r for r in rows if _details(r).get("read_by") == "person"]
@@ -148,14 +148,18 @@ def _latest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if feed:
         newest = max(_read_day(r) for r in feed)
         kept += [r for r in feed if _read_day(r) == newest]
-    newest_by_key: dict[tuple, dict[str, Any]] = {}
+    # Every reading from a key's newest day is kept: one vendor can list two
+    # vehicles in the same size class (a 7- and an 8-seat minivan) that day.
+    newest_day: dict[tuple, date] = {}
     for row in hand:
-        d = _details(row)
-        key = (row.get("cost_item"), row.get("vendor"), d.get("vehicle_size"), d.get("leg"), d.get("region"))
-        old = newest_by_key.get(key)
-        if old is None or (_read_day(row), row.get("id", 0)) >= (_read_day(old), old.get("id", 0)):
-            newest_by_key[key] = row
-    return kept + list(newest_by_key.values())
+        key = _hand_key(row)
+        newest_day[key] = max(newest_day.get(key, _read_day(row)), _read_day(row))
+    return kept + [r for r in hand if _read_day(r) == newest_day[_hand_key(r)]]
+
+
+def _hand_key(row: dict[str, Any]) -> tuple:
+    d = _details(row)
+    return (row.get("cost_item"), row.get("vendor"), d.get("vehicle_size"), d.get("leg"), d.get("region"))
 
 
 def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], **want: Any) -> dict[str, Any] | None:

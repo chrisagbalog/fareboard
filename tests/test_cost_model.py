@@ -159,6 +159,15 @@ def test_newer_hand_reading_replaces_older_one():
     assert next(line for line in r.lines if line.label == "Checked bags").amount == 140
 
 
+def test_two_vehicles_from_one_vendor_on_one_day_are_both_kept():
+    rows = [r for r in full_rows() if not (r["cost_item"] == "rental_total" and r["details"].get("vehicle_size") == "minivan"
+                                          and r["details"].get("leg") == "round_trip")]
+    rows += [row("rental_van_round_trip", "rental_total", 650, vehicle_size="minivan", leg="round_trip"),
+             row("rental_van_round_trip", "rental_total", 720, vehicle_size="minivan", leg="round_trip")]
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "rental_van_round_trip", "minivan")
+    assert next(line for line in r.lines if line.label.startswith("Van rental")).amount == 650
+
+
 def test_old_hand_reading_is_flagged_stale_but_counted():
     rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"]
     rows.append(row("fly", "bag_fees", 140, read_on="2027-05-01"))
