@@ -20,6 +20,9 @@ to every change.
   without any key.
 - **Dependencies are pinned** to exact versions.
 
+AI coding tools working in this repository follow the same rules, written out
+in [CLAUDE.md](CLAUDE.md).
+
 ## Reporting a problem
 
 Please open a private report through GitHub: **Security** tab, then
