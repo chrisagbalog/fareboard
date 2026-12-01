@@ -1,0 +1,63 @@
+{
+  "_note": "Made-up data in the documented shape of the feed, used only to test the parser. These are not real hotels or rates.",
+  "search_metadata": {
+    "id": "testhotel00000000000",
+    "status": "Success",
+    "google_hotels_url": "https://www.google.com/travel/search?q=hotels+near+example&hl=en&gl=us"
+  },
+  "ads": [
+    {"name": "Advert Inn", "extracted_price": 1, "hotel_class": 5}
+  ],
+  "properties": [
+    {
+      "type": "hotel",
+      "name": "Sample Suites",
+      "link": "https://sample-suites.example/",
+      "rate_per_night": {"lowest": "$150", "extracted_lowest": 150, "before_taxes_fees": "$128", "extracted_before_taxes_fees": 128},
+      "total_rate": {"lowest": "$150", "extracted_lowest": 150, "before_taxes_fees": "$128", "extracted_before_taxes_fees": 128},
+      "hotel_class": "3-star hotel",
+      "extracted_hotel_class": 3,
+      "overall_rating": 4.2,
+      "reviews": 310
+    },
+    {
+      "type": "hotel",
+      "name": "Example Harbor Hotel",
+      "link": "http://insecure-link.example/",
+      "sponsored": true,
+      "rate_per_night": {"lowest": "$119", "extracted_lowest": 119},
+      "total_rate": {"lowest": "$119", "extracted_lowest": 119},
+      "hotel_class": "9-star hotel",
+      "extracted_hotel_class": 9,
+      "overall_rating": 11
+    },
+    {
+      "type": "vacation rental",
+      "name": "Made-up Beach House",
+      "rate_per_night": {"extracted_lowest": 90},
+      "total_rate": {"extracted_lowest": 90}
+    },
+    {
+      "type": "hotel",
+      "name": "Nightly Rate Only Lodge",
+      "rate_per_night": {"lowest": "$80", "extracted_lowest": 80}
+    },
+    {
+      "type": "hotel",
+      "name": "Text Price Hotel",
+      "rate_per_night": {"extracted_lowest": "140"},
+      "total_rate": {"extracted_lowest": "140"}
+    },
+    {
+      "type": "hotel",
+      "name": "Too Cheap To Be Real",
+      "total_rate": {"extracted_lowest": 3}
+    },
+    {
+      "type": "hotel",
+      "name": "",
+      "total_rate": {"extracted_lowest": 200}
+    },
+    "not a property"
+  ]
+}

@@ -127,3 +127,43 @@ def flight_row(quote: Any, run_id: str, trip_label: str) -> dict[str, Any]:
             "quote_collected_at": quote.collected_at,
         },
     }
+
+
+def hotel_row(
+    quote: Any, run_id: str, trip_label: str, trip_option: str = "fly", requested: str = ""
+) -> dict[str, Any]:
+    """Turn one hotel quote into a history row.
+
+    A hotel night belongs to whichever travel option needs it. It is filed
+    under `trip_option`, and the cost model can reuse it for other options
+    that stay the same night. `requested` is the name a person asked to track,
+    when the quote came from a search for one named hotel.
+    """
+    return {
+        "run_id": run_id,
+        "trip_option": trip_option,
+        "cost_item": "hotel_stay",
+        "vendor": quote.name,
+        "price": quote.total,
+        "currency": quote.currency,
+        "travelers": quote.adults + quote.children,
+        "source": quote.source,
+        "source_url": quote.source_url,
+        "details": {
+            "trip": trip_label,
+            "check_in": quote.check_in,
+            "check_out": quote.check_out,
+            "adults": quote.adults,
+            "children": quote.children,
+            "rooms": 1,
+            "nightly": quote.nightly,
+            "total_before_taxes": quote.total_before_taxes,
+            "stars": quote.stars,
+            "rating": quote.rating,
+            "sponsored": quote.sponsored,
+            "hotel_url": quote.hotel_url,
+            "requested_hotel": requested,
+            "search_id": quote.search_id,
+            "quote_collected_at": quote.collected_at,
+        },
+    }

@@ -1,0 +1,70 @@
+name: daily prices
+
+# Reads today's prices for the trip and adds them to the price history.
+#
+# The trip itself comes from the TRIP_SETTINGS secret, so the real route and
+# dates never appear in this public repository. Until that secret exists the
+# run stops straight away without spending a search.
+#
+# Everything this run prints is public. The collector prints counts and plain
+# statuses only: never a place, a date or a price.
+on:
+  schedule:
+    # Every day at 10:23 UTC (early morning in the eastern US). The odd minute
+    # is on purpose: GitHub delays jobs that all start on the hour.
+    - cron: "23 10 * * *"
+  workflow_dispatch:
+    inputs:
+      hotels:
+        description: "When to read hotel rates (the schedule uses weekly)"
+        type: choice
+        default: weekly
+        options: [weekly, always, never]
+
+# Least access: by default these jobs can read the code and nothing else.
+permissions:
+  contents: read
+
+# Never run two collections at once.
+concurrency:
+  group: daily-prices
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to an exact commit so they cannot change underneath us.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: python -m fareboard.collect --hotels "$HOTELS"
+        env:
+          PYTHONPATH: src
+          # Passed as a variable, never pasted into the command, so the choice
+          # cannot be used to run something else.
+          HOTELS: ${{ inputs.hotels || 'weekly' }}
+          TRIP_SETTINGS: ${{ secrets.TRIP_SETTINGS }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+
+  keep-alive:
+    # GitHub switches off a public repository's schedule after 60 days with no
+    # activity. Re-enabling the workflow through GitHub's own interface restarts
+    # that clock, so the daily run keeps going when the code is not changing.
+    # This job runs apart from "collect" so the job that holds the trip and the
+    # keys never has more than read access.
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # needed to re-enable this workflow; it cannot change code
+    steps:
+      - run: gh workflow enable daily.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
