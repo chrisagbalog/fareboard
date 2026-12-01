@@ -10,8 +10,9 @@ own schedule. fareboard adds every option up as one full total, tracks how that
 total moves over time, and says when to book.
 
 > **Status: early build.** Flight and hotel prices are read and saved to the
-> price history on a daily schedule. The other price sources, the cost model
-> and the page are not built yet. See the build plan below.
+> price history on a daily schedule. Train and rental prices are read by a
+> person and saved by hand. The cost model and the page are not built yet.
+> See the build plan below.
 
 ## How it works
 
@@ -33,6 +34,32 @@ call, and it may only cite numbers that are already in the data.
   real value with its date. Nothing is estimated or filled in.
 - **Name the vendor.** Every recommendation lists where the price was found.
 - **Best deal within each option first,** then compare options.
+
+## Why some prices are read by a person
+
+Flight and hotel prices come through a licensed price feed and update every
+day. Train and rental prices do not. The companies that sell them say in
+their website terms that programs may not read their sites: Amtrak bars any
+robot or other device from retrieving its site, and the large rental
+companies bar scraping. fareboard respects that. It has no scraper for those
+sites and will not get one.
+
+For those prices, a person looks them up about once a week and saves them
+with one command. The price still has to be real, from a named vendor, with a
+link, and it is stored with the day it was read:
+
+```bash
+PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml \
+    --option rental_van_round_trip --item rental_total --vendor "Example Rentals" \
+    --price 812.40 --source-url https://rentals.example/quote --vehicle-size 12_passenger
+```
+
+Use `--file prices.json` to save several at once, and `--check-only` to test
+them without saving. The page will show these prices with the date they were
+last read, and say plainly that they are checked by hand.
+
+If you run fareboard for your own trip, check the terms of any site before
+you read prices from it, by hand or otherwise.
 
 ## Run it for your own trip
 

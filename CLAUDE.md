@@ -32,6 +32,13 @@ use it, and say why each choice was made, not only what it was.
 6. **The price history is append-only.** Code may add and read rows. Nothing
    changes or deletes a stored price.
 
+7. **No scraping.** A collector may only use a licensed feed or data a
+   publisher offers for reuse. Never write code that reads prices from a
+   website whose terms bar automated access, and never work around a bot
+   check. Amtrak and the large rental companies bar it, so their prices are
+   read by a person and saved with `add_price`. Check a site's terms before
+   proposing any new source.
+
 If a request conflicts with one of these rules, stop and say so before doing
 anything.
 
@@ -74,6 +81,7 @@ pip install -r requirements-dev.txt   # install tools
 python -m pytest -q                   # run all tests
 PYTHONPATH=src python -m fareboard.check_sources   # live check; needs the three secrets
 PYTHONPATH=src python -m fareboard.collect --config config/trip.yaml   # one daily run
+PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml --file prices.json   # save hand-read prices
 ```
 
 ## Layout
@@ -85,6 +93,7 @@ PYTHONPATH=src python -m fareboard.collect --config config/trip.yaml   # one dai
 | `src/fareboard/collectors/` | One module per price source |
 | `src/fareboard/storage.py` | Saves and reads price rows (append-only) |
 | `src/fareboard/collect.py` | The daily run: read today's prices and save them |
+| `src/fareboard/add_price.py` | Saves prices a person read by hand (train, rentals) |
 | `src/fareboard/check_sources.py` | Live check of the feeds and the database |
 | `db/schema.sql` | The price history table |
 | `tests/` | Tests; fixtures are made-up data in the real response shape |
@@ -118,6 +127,10 @@ PYTHONPATH=src python -m fareboard.collect --config config/trip.yaml   # one dai
 - **A hotel tracked by name is never swapped for another.** A search by name
   also returns nearby hotels. Only a result whose name matches is kept; with
   no match the answer is "no price today".
+- **Train and rental prices are read by a person, about once a week.** This
+  was decided after reading the sites' terms, not because automation was too
+  hard. Hand-read rows carry `read_by: person` and the day they were read, so
+  the page can show how fresh each one is.
 - **The daily run's log is public.** It prints counts and plain statuses only:
   never a place, a date, a price or the text of a feed error. A test enforces
   this; keep it passing.
