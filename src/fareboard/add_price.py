@@ -38,11 +38,10 @@ from typing import Any
 
 from fareboard import storage
 from fareboard.collect import read_settings, say
-from fareboard.config import KNOWN_OPTIONS, ConfigError, Settings
+from fareboard.config import KNOWN_OPTIONS, VEHICLE_SIZES, ConfigError, Settings
 
 MAX_PRICES_PER_RUN = 40
 ITEM_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
-VEHICLE_SIZES = ("15_passenger", "12_passenger", "minivan")
 LEGS = ("round_trip", "outbound", "return")
 # The only fields a hand-read price may carry.
 ALLOWED = {

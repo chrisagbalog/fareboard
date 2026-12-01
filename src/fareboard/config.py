@@ -21,6 +21,10 @@ KNOWN_OPTIONS = (
     "own_vehicle",
 )
 
+# Rental vehicle sizes, largest first. Hand-read rental prices use the same names.
+VEHICLE_SIZES = ("15_passenger", "12_passenger", "minivan")
+RENTAL_OPTIONS = ("rental_van_round_trip", "rental_van_one_way")
+
 
 class ConfigError(ValueError):
     """The settings file is missing something or holds an invalid value."""
@@ -61,6 +65,31 @@ def _parse_time(value: Any, key: str) -> datetime:
         raise ConfigError(
             f"'{key}' must look like 2028-03-12T11:00, got {value!r}."
         ) from exc
+
+
+def _check_vehicle_sizes(name: str, opt: dict[str, Any]) -> None:
+    """A rental option lists which van sizes to price."""
+    if "seats" in opt:
+        # The old single 'seats' number was replaced so one option can price
+        # several sizes. Say so rather than quietly ignoring it.
+        raise ConfigError(
+            f"Option '{name}' uses 'seats', which was replaced by 'vehicle_sizes'. "
+            f"List the sizes to price, from: {', '.join(VEHICLE_SIZES)}."
+        )
+    sizes = opt.get("vehicle_sizes")
+    if not opt["enabled"] and sizes is None:
+        return
+    if (
+        not isinstance(sizes, list)
+        or not sizes
+        or not all(isinstance(s, str) for s in sizes)
+        or len(set(sizes)) != len(sizes)
+        or not set(sizes) <= set(VEHICLE_SIZES)
+    ):
+        raise ConfigError(
+            f"Option '{name}' needs 'vehicle_sizes': a list of one or more of "
+            f"{', '.join(VEHICLE_SIZES)}, each listed once."
+        )
 
 
 def parse_settings(raw: Any) -> Settings:
@@ -105,6 +134,9 @@ def parse_settings(raw: Any) -> Settings:
             raise ConfigError(f"Option '{name}' needs 'enabled: true' or 'enabled: false'.")
     if not any(opt["enabled"] for opt in options.values()):
         raise ConfigError("At least one travel option must be enabled.")
+    for name in RENTAL_OPTIONS:
+        if name in options:
+            _check_vehicle_sizes(name, options[name])
 
     assumptions = raw.get("assumptions") or {}
     shared_van = raw.get("shared_van") or {"enabled": False}

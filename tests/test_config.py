@@ -89,3 +89,34 @@ def test_wrongly_shaped_sections_give_a_clear_error_not_a_crash(raw, change):
     change(raw)
     with pytest.raises(ConfigError):
         parse_settings(raw)
+
+
+# ---- Rental sizes ----
+
+def test_example_lists_rental_sizes():
+    settings = load_settings(EXAMPLE)
+    assert settings.options["rental_van_round_trip"]["vehicle_sizes"] == [
+        "15_passenger", "12_passenger", "minivan",
+    ]
+    assert "15_passenger" not in settings.options["rental_van_one_way"]["vehicle_sizes"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [None, [], "minivan", ["minivan", "minivan"], ["bus"], [12]],
+)
+def test_enabled_rental_needs_valid_sizes(raw, bad):
+    raw["options"]["rental_van_one_way"]["vehicle_sizes"] = bad
+    with pytest.raises(ConfigError, match="vehicle_sizes"):
+        parse_settings(raw)
+
+
+def test_old_seats_setting_is_explained(raw):
+    raw["options"]["rental_van_round_trip"]["seats"] = 12
+    with pytest.raises(ConfigError, match="replaced by 'vehicle_sizes'"):
+        parse_settings(raw)
+
+
+def test_disabled_rental_may_skip_sizes(raw):
+    raw["options"]["rental_van_one_way"] = {"enabled": False}
+    parse_settings(raw)

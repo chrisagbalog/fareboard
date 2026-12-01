@@ -28,12 +28,15 @@ options:
     enabled: false          # turn on only if a car-carrying train serves your route
     seat_class: "coach"
     arrive_days_early: 1
+  # Rental options list which sizes to price: 15_passenger, 12_passenger,
+  # minivan. Each size is compared as its own choice.
   rental_van_round_trip:
     enabled: true
-    seats: 12
+    vehicle_sizes: ["15_passenger", "12_passenger", "minivan"]
+  # One-way rentals leave out the 15-passenger van in this example.
   rental_van_one_way:
     enabled: true
-    seats: 12
+    vehicle_sizes: ["12_passenger", "minivan"]
   own_vehicle:
     enabled: true
 
@@ -62,6 +65,7 @@ assumptions:
   # hotel_children_ages: [6, 9]
 
 # Optional second group that shares a rental van. Costs split per group.
+# Applies to 15- and 12-passenger vans only: a minivan holds one family.
 shared_van:
   enabled: false
   extra_travelers: 0
