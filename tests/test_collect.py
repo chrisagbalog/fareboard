@@ -221,3 +221,44 @@ def test_bad_named_hotel_settings_are_rejected(raw, value):
     raw["assumptions"]["hotel_names"] = value
     with pytest.raises(ConfigError):
         collect.named_hotels(parse_settings(raw))
+
+
+def test_the_log_says_why_a_source_had_nothing_in_fixed_words(raw, world, monkeypatch, capsys):
+    monkeypatch.setattr(flights, "search", lambda params, timeout=60: {"error": "Nothing for Quuxville on 2028-03-11"})
+    collect.run(parse_settings(raw), hotels_mode="always", today=A_TUESDAY)
+    out = capsys.readouterr().out
+    assert out.count(collect.SAID_NOTHING) == 2          # flights and hotels
+    assert "Quuxville" not in out and "2028" not in out   # the feed's own words never appear
+
+
+def test_results_that_all_fail_the_checks_are_counted(raw, world, monkeypatch, capsys):
+    unpriced = {
+        "search_metadata": HOTELS["search_metadata"],
+        "properties": [{"type": "hotel", "name": "No Rate Yet Inn"}, {"type": "hotel", "name": "Also No Rate"}],
+    }
+
+    def fake(params, timeout=60):
+        return unpriced if params["engine"] == "google_hotels" else FLIGHTS
+
+    monkeypatch.setattr(flights, "search", fake)
+    assert collect.run(parse_settings(raw), hotels_mode="always", today=A_TUESDAY) == 0
+    out = capsys.readouterr().out
+    assert "2 results came back but none passed the checks" in out
+    assert "No Rate" not in out
+
+
+def test_an_empty_answer_is_named_as_empty(raw, world, monkeypatch, capsys):
+    empty = {"search_metadata": HOTELS["search_metadata"], "properties": []}
+    monkeypatch.setattr(
+        flights, "search", lambda p, timeout=60: empty if p["engine"] == "google_hotels" else FLIGHTS
+    )
+    collect.run(parse_settings(raw), hotels_mode="always", today=A_TUESDAY)
+    assert collect.EMPTY in capsys.readouterr().out
+
+
+def test_a_missing_named_hotel_is_counted_not_named(raw, world, capsys):
+    raw["assumptions"]["hotel_names"] = ["Sample Suites Example City", "Hotel That Is Not There"]
+    collect.run(parse_settings(raw), hotels_mode="always", today=A_TUESDAY)
+    out = capsys.readouterr().out
+    assert "1 of 2 named hotels had no matching price" in out
+    assert "Not There" not in out
