@@ -7,10 +7,10 @@
 # Never put names, reservation numbers, phone numbers, keys or passwords here.
 
 trip:
-  label: "Example cruise from Galveston"
+  label: "Example family reunion in Denver"
   origin: "Columbus, OH"
-  destination: "Port of Galveston, TX"
-  # The event you must not miss (a sailing, a wedding, a conference).
+  destination: "Denver, CO"
+  # The event you must not miss (a wedding, a reunion, a conference, a sailing).
   must_arrive_by: "2028-03-12T11:00"
   return_starts: "2028-03-19T07:00"
   travelers: 4
@@ -21,7 +21,7 @@ options:
   fly:
     enabled: true
     home_airports: ["CMH"]
-    destination_airports: ["HOU", "IAH"]
+    destination_airports: ["DEN"]
     nonstop_only: true
     arrive_days_early: 1
   auto_train:
@@ -49,14 +49,14 @@ assumptions:
   hotel_rooms: 1
   # Optional. What to type into the hotel search. Default: "hotels near"
   # followed by the destination above.
-  # hotel_search: "hotels near Port of Galveston, TX"
+  # hotel_search: "hotels near downtown Denver, CO"
   # Optional. Up to 3 hotels you want priced by name, as well as the cheapest
   # ones the search finds. Write the name and the city, as you would type it
   # into a hotel search. Each one costs one search a week. If a name cannot be
   # matched, that hotel shows "no price" and is never swapped for another.
   # hotel_names:
-  #   - "Example Harbor Hotel Galveston"
-  #   - "Sample Suites Galveston"
+  #   - "Example Grand Hotel Denver"
+  #   - "Sample Suites Denver"
   # Optional. Children's ages change hotel prices. List them here and they are
   # counted as children; everyone else in 'travelers' is counted as an adult.
   # hotel_children_ages: [6, 9]

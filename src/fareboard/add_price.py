@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -71,9 +72,12 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
     """Check one hand-read price and turn it into a history row."""
     if not isinstance(entry, dict):
         raise EntryError("Each price must be a set of named fields.")
-    unknown = sorted(set(entry) - ALLOWED)
+    unknown = set(entry) - ALLOWED
     if unknown:
-        raise EntryError(f"Unknown field(s): {', '.join(unknown)}.")
+        # Field names come from the file, so only plain ones are repeated.
+        plain = sorted(k for k in unknown if isinstance(k, str) and re.fullmatch(r"[a-z_]{1,30}", k))
+        named = f": {', '.join(plain)}" if len(plain) == len(unknown) else ""
+        raise EntryError(f"{len(unknown)} unknown field(s){named}.")
 
     option = entry.get("option")
     if option not in KNOWN_OPTIONS:
@@ -83,12 +87,16 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
         raise EntryError("'item' must be a short name in lower case, like coach_fares or rental_total.")
 
     price = entry.get("price")
-    if isinstance(price, bool) or not isinstance(price, (int, float)) or not 0 < price < 100_000:
-        raise EntryError("'price' must be a number above 0 and below 100,000.")
+    if isinstance(price, bool) or not isinstance(price, (int, float)) or not 0.01 <= price < 100_000:
+        raise EntryError("'price' must be a number from 0.01 to below 100,000.")
 
     source_url = _text(entry.get("source_url"), "source_url", 2000)
-    if not source_url.startswith("https://") or " " in source_url:
-        raise EntryError("'source_url' must be an https link.")
+    try:
+        host = urllib.parse.urlsplit(source_url).hostname
+    except ValueError:
+        host = None
+    if not source_url.startswith("https://") or not host or "." not in host or any(c in source_url for c in '"<> '):
+        raise EntryError("'source_url' must be a plain https link to a real site.")
 
     travelers = entry.get("travelers", settings.trip.travelers)
     if isinstance(travelers, bool) or not isinstance(travelers, int) or travelers < 1:
@@ -104,9 +112,13 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
     read_on = entry.get("read_on")
     if read_on is not None:
         try:
-            read_on = datetime.fromisoformat(str(read_on)).date().isoformat()
+            read_day = datetime.fromisoformat(str(read_on)).date()
         except ValueError:
             raise EntryError("'read_on' must be a date like 2028-01-15.") from None
+        # A price cannot have been read in the future. One day of slack covers time zones.
+        if (read_day - datetime.now(timezone.utc).date()).days > 1:
+            raise EntryError("'read_on' cannot be a day in the future.")
+        read_on = read_day.isoformat()
 
     vendor = _text(entry.get("vendor"), "vendor", 80)
     row = {
@@ -162,7 +174,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--read-on", help="The day the price was read, if not today. Like 2028-01-15.")
     parser.add_argument("--check-only", action="store_true", help="Check the prices but do not save them.")
     args = parser.parse_args(argv)
+    try:
+        return _main(args)
+    except Exception:  # noqa: BLE001
+        # No traceback may reach a public log: it can show prices or settings.
+        say("error", "Hand-read prices", "Stopped on an unexpected fault. Nothing was saved.")
+        return 1
 
+
+def _main(args: argparse.Namespace) -> int:
     try:
         settings = read_settings(args.config)
         if settings is None:

@@ -83,7 +83,9 @@ To collect prices every day, paste the full text of your `config/trip.yaml`
 into one more GitHub Actions secret named `TRIP_SETTINGS`. The
 [daily run](.github/workflows/daily.yml) reads your trip from that secret, so
 your route and dates stay out of the repository and out of the public run
-log. Until the secret exists the daily run does nothing and spends nothing.
+log. The log says the same line every day; what each source did is saved in
+the `run_notes` table in your database. Until the secret exists the daily run
+does nothing and spends nothing.
 
 To try a run on your own machine:
 

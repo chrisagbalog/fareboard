@@ -10,17 +10,21 @@ to logs or error messages.
 from __future__ import annotations
 
 import json
+import math
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
 
+from fareboard.collectors.flights import open_without_redirects
 from fareboard.config import KNOWN_OPTIONS
 
 URL_ENV = "SUPABASE_URL"
 KEY_ENV = "SUPABASE_SECRET_KEY"
 TABLE = "price_observations"
+NOTES_TABLE = "run_notes"
+NOTE_STATUSES = ("ok", "no data", "fault")
 
 REQUIRED = ("run_id", "trip_option", "cost_item", "vendor", "price", "travelers", "source", "source_url")
 
@@ -37,10 +41,25 @@ def check_row(row: dict[str, Any]) -> None:
     if row["trip_option"] not in KNOWN_OPTIONS:
         raise StorageError(f"Unknown trip option {row['trip_option']!r}.")
     price = row["price"]
-    if isinstance(price, bool) or not isinstance(price, (int, float)) or not 0 < price < 100_000:
-        raise StorageError("A price must be a number above 0 and below 100,000.")
-    if not str(row["source_url"]).startswith("https://"):
-        raise StorageError("Every price needs an https source link.")
+    if (
+        isinstance(price, bool)
+        or not isinstance(price, (int, float))
+        or not math.isfinite(price)
+        or not 0.01 <= price < 100_000
+    ):
+        raise StorageError("A price must be a number from 0.01 to below 100,000.")
+    link = str(row["source_url"])
+    try:
+        host = urllib.parse.urlsplit(link).hostname
+    except ValueError:
+        host = None
+    if not link.startswith("https://") or not host or "." not in host or any(c in link for c in '"<> '):
+        raise StorageError("Every price needs a plain https source link.")
+    # These are shown on a web page later. Markup is refused here as a second
+    # line of defence; the page must still escape everything it shows.
+    for name in ("vendor", "source", "cost_item"):
+        if any(c in str(row[name]) for c in "<>") or not str(row[name]).isprintable():
+            raise StorageError(f"'{name}' holds characters that are not allowed.")
     if isinstance(row["travelers"], bool) or not isinstance(row["travelers"], int) or row["travelers"] < 1:
         raise StorageError("'travelers' must be a whole number of 1 or more.")
 
@@ -50,16 +69,30 @@ def _settings() -> tuple[str, str]:
     key = os.environ.get(KEY_ENV, "").strip()
     if not base or not key:
         raise StorageError(f"Database settings are missing. Set the {URL_ENV} and {KEY_ENV} secrets.")
-    if not base.startswith("https://"):
-        raise StorageError(f"{URL_ENV} must start with https://.")
+    try:
+        parts = urllib.parse.urlsplit(base)
+        host = parts.hostname
+    except ValueError:
+        host = None
+    plain = base.isprintable() and not any(c.isspace() for c in base)
+    if not base.startswith("https://") or not host or not plain or parts.path or parts.query:
+        # The value itself is never shown: it is the database address.
+        raise StorageError(f"{URL_ENV} must be a plain https address with no path.")
     return base, key
 
 
-def _request(method: str, query: str, body: Any = None, timeout: int = 30) -> Any:
+def _request(method: str, query: str, body: Any = None, timeout: int = 30, table: str = TABLE) -> Any:
+    # This module only ever adds rows and reads rows.
+    if method not in ("GET", "POST"):
+        raise StorageError("Only adding and reading rows is allowed.")
     base, key = _settings()
+    try:
+        data = json.dumps(body, allow_nan=False).encode("utf-8") if body is not None else None
+    except ValueError:
+        raise StorageError("A row holds a number that cannot be stored.") from None
     request = urllib.request.Request(
-        f"{base}/rest/v1/{TABLE}{query}",
-        data=json.dumps(body).encode("utf-8") if body is not None else None,
+        f"{base}/rest/v1/{table}{query}",
+        data=data,
         method=method,
         headers={
             "apikey": key,
@@ -69,18 +102,15 @@ def _request(method: str, query: str, body: Any = None, timeout: int = 30) -> An
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+        # Redirects are refused, so the key is never sent on to another host.
+        with open_without_redirects(request, timeout) as response:
             return json.loads(response.read().decode("utf-8") or "null")
     except urllib.error.HTTPError as exc:
-        detail = ""
-        try:
-            raw = json.loads(exc.read().decode("utf-8"))
-            detail = "".join(ch for ch in str(raw.get("message", "")) if ch.isprintable())[:200]
-        except Exception:  # noqa: BLE001
-            pass
-        # Never include the request, its headers or its address: they hold the key.
-        raise StorageError(f"The database answered with HTTP {exc.code}. {detail}".strip()) from None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        # Only the status is reported. The database's own message could repeat
+        # a stored value, and the request and its address hold the key.
+        raise StorageError(f"The database answered with HTTP {exc.code}.") from None
+    except Exception as exc:  # noqa: BLE001
+        # Any other fault. Only its kind is reported: its text can hold the address.
         raise StorageError(f"The database could not be reached: {type(exc).__name__}.") from None
 
 
@@ -94,6 +124,27 @@ def save(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not isinstance(stored, list) or len(stored) != len(rows):
         raise StorageError("The database did not confirm every row.")
     return stored
+
+
+def save_notes(notes: list[dict[str, Any]]) -> None:
+    """Add private notes about a run: what each source did, and why.
+
+    These live in the database and not in the run's log, because the log of a
+    public repository is public and even "prices appeared today" says
+    something about when the trip is.
+    """
+    if not notes:
+        return
+    for note in notes:
+        if note.get("status") not in NOTE_STATUSES:
+            raise StorageError("A run note has an unknown status.")
+        count = note.get("prices_read")
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise StorageError("A run note needs a count of 0 or more.")
+        for name in ("run_id", "source"):
+            if not note.get(name):
+                raise StorageError(f"A run note is missing '{name}'.")
+    _request("POST", "", notes, table=NOTES_TABLE)
 
 
 def read_run(run_id: str) -> list[dict[str, Any]]:

@@ -69,6 +69,8 @@ def parse_settings(raw: Any) -> Settings:
         raise ConfigError("The settings file must be a set of named sections.")
 
     trip_raw = _require(raw, "trip", "the settings file")
+    if not isinstance(trip_raw, dict):
+        raise ConfigError("'trip' must be a set of named values.")
     arrive = _parse_time(_require(trip_raw, "must_arrive_by", "trip"), "must_arrive_by")
     leave = _parse_time(_require(trip_raw, "return_starts", "trip"), "return_starts")
     if leave <= arrive:
@@ -90,6 +92,8 @@ def parse_settings(raw: Any) -> Settings:
     options = _require(raw, "options", "the settings file")
     if not isinstance(options, dict):
         raise ConfigError("'options' must be a set of named travel options.")
+    if not all(isinstance(name, str) for name in options):
+        raise ConfigError("Every travel option needs a plain name.")
     unknown = sorted(set(options) - set(KNOWN_OPTIONS))
     if unknown:
         raise ConfigError(
@@ -103,6 +107,11 @@ def parse_settings(raw: Any) -> Settings:
         raise ConfigError("At least one travel option must be enabled.")
 
     assumptions = raw.get("assumptions") or {}
+    shared_van = raw.get("shared_van") or {"enabled": False}
+    alerts = raw.get("alerts") or {}
+    for name, section in (("assumptions", assumptions), ("shared_van", shared_van), ("alerts", alerts)):
+        if not isinstance(section, dict):
+            raise ConfigError(f"'{name}' must be a set of named values.")
     rate = assumptions.get("own_vehicle_rate_per_mile")
     if options.get("own_vehicle", {}).get("enabled") and (
         not isinstance(rate, (int, float)) or isinstance(rate, bool) or rate <= 0
@@ -115,8 +124,8 @@ def parse_settings(raw: Any) -> Settings:
         trip=trip,
         options=options,
         assumptions=assumptions,
-        shared_van=raw.get("shared_van") or {"enabled": False},
-        alerts=raw.get("alerts") or {},
+        shared_van=shared_van,
+        alerts=alerts,
     )
 
 

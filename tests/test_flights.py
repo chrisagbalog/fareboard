@@ -92,9 +92,60 @@ def test_http_error_never_leaks_the_key(monkeypatch):
     def boom(url, timeout):
         raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, io.BytesIO(b'{"error":"Invalid API key."}'))
 
-    monkeypatch.setattr(flights.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(flights, "open_without_redirects", boom)
     with pytest.raises(flights.FlightSourceError) as caught:
         flights.search({"engine": "google_flights"})
     assert secret not in str(caught.value)
     assert "401" in str(caught.value)
     assert caught.value.__cause__ is None
+
+
+# ---- Added after the phase 1 security review ----
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"search_metadata": ["not", "a", "record"], "best_flights": SAMPLE["best_flights"]},
+        {"search_metadata": SAMPLE["search_metadata"], "best_flights": 7, "other_flights": "x"},
+        {"search_metadata": SAMPLE["search_metadata"], "best_flights": [7, None, "x", {"price": 200, "flights": [7]}]},
+    ],
+)
+def test_odd_feed_shapes_are_handled_without_a_crash(payload):
+    result = flights.parse_response(payload, travelers=1)
+    assert all(q.source_url == "" or q.source_url.startswith("https://www.google.com/travel/") for q in result.quotes)
+
+
+def test_a_fare_with_no_airline_is_rejected():
+    item = {
+        "price": 200, "type": "Round trip",
+        "flights": [{
+            "departure_airport": {"id": "AAA", "time": "2028-03-11 08:00"},
+            "arrival_airport": {"id": "BBB", "time": "2028-03-11 10:00"},
+            "airline": None, "flight_number": "EX 1",
+        }],
+    }
+    result = flights.parse_response({"search_metadata": SAMPLE["search_metadata"], "best_flights": [item]}, 1)
+    assert result.quotes == () and result.rejected == 1
+
+
+def test_a_redirecting_google_link_is_not_accepted_as_the_source():
+    payload = {**SAMPLE, "search_metadata": {"id": "x", "google_flights_url": "https://www.google.com/url?q=https://evil.example"}}
+    assert flights.parse_response(payload, 1).source_url == ""
+
+
+def test_any_network_fault_becomes_a_fixed_error_without_the_key(monkeypatch):
+    import http.client
+
+    secret = "sk_test_do_not_leak_0123456789"
+    monkeypatch.setenv(flights.KEY_ENV, secret)
+    for fault in (
+        http.client.IncompleteRead(b""), http.client.RemoteDisconnected("x"), ConnectionResetError(),
+        UnicodeDecodeError("utf-8", b"", 0, 1, "x"), RecursionError(), http.client.InvalidURL(f"api_key={secret}"),
+    ):
+        def boom(url, timeout, fault=fault):
+            raise fault
+
+        monkeypatch.setattr(flights, "open_without_redirects", boom)
+        with pytest.raises(flights.FlightSourceError) as caught:
+            flights.search({"engine": "google_flights"})
+        assert secret not in str(caught.value) and caught.value.__cause__ is None

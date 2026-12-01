@@ -6,8 +6,9 @@ name: daily prices
 # dates never appear in this public repository. Until that secret exists the
 # run stops straight away without spending a search.
 #
-# Everything this run prints is public. The collector prints counts and plain
-# statuses only: never a place, a date or a price.
+# Everything this run prints is public. The collector prints the same fixed
+# lines every day: never a place, a date, a price or a count. What each source
+# did is saved as private notes in the database.
 on:
   schedule:
     # Every day at 10:23 UTC (early morning in the eastern US). The odd minute
@@ -32,6 +33,8 @@ concurrency:
 
 jobs:
   collect:
+    # Only code on the main branch may run with the trip and the keys.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
