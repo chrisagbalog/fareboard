@@ -25,15 +25,15 @@ options:
     nonstop_only: true
     arrive_days_early: 1
   auto_train:
-    enabled: false          # Amtrak's Auto Train only runs Lorton, VA to Sanford, FL
+    enabled: false          # turn on only if a car-carrying train serves your route
     seat_class: "coach"
     arrive_days_early: 1
   rental_van_round_trip:
     enabled: true
-    seats: 15
+    seats: 12
   rental_van_one_way:
     enabled: true
-    seats: 15
+    seats: 12
   own_vehicle:
     enabled: true
 
