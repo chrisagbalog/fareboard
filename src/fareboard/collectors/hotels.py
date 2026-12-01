@@ -14,6 +14,8 @@ number of rooms, so a group that needs two rooms needs two searches.
 
 from __future__ import annotations
 
+import math
+import urllib.parse
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any
@@ -111,15 +113,28 @@ def build_params(
 
 
 def _number(value: Any) -> float | None:
-    """A plain number, or None. Text and true/false are never turned into numbers."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    """A plain, finite number, or None. Text and true/false are never turned into numbers."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     return float(value)
 
 
+def _money(value: Any) -> float | None:
+    """A price inside the sane range, or None. Out-of-range figures are dropped."""
+    number = _number(value)
+    return number if number is not None and MIN_TOTAL <= number <= MAX_TOTAL else None
+
+
 def _https(value: Any, must_start_with: str = "https://") -> str:
+    """A plain https link with a host, or "". Feed links may end up on a web page."""
     text = flights._clean_text(value, 2000)
-    return text if text.startswith(must_start_with) else ""
+    if not text.startswith(must_start_with) or any(c in text for c in '"<>\\ \''):
+        return ""
+    try:
+        host = urllib.parse.urlsplit(text).hostname
+    except ValueError:
+        return ""
+    return text if host and "." in host else ""
 
 
 def parse_response(
@@ -138,7 +153,7 @@ def parse_response(
 
     meta = payload.get("search_metadata")
     meta = meta if isinstance(meta, dict) else {}
-    source_url = _https(meta.get("google_hotels_url"), "https://www.google.com/")
+    source_url = _https(meta.get("google_hotels_url"), "https://www.google.com/travel/")
     search_id = flights._clean_text(meta.get("id"), 64)
     collected_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -161,10 +176,10 @@ def parse_response(
         nightly_raw = nightly_raw if isinstance(nightly_raw, dict) else {}
 
         name = flights._clean_text(item.get("name"), 120).strip()
-        total = _number(total_raw.get("extracted_lowest"))
+        total = _money(total_raw.get("extracted_lowest"))
         # A link is required so a person can check the price. Without the
         # search link the quote cannot be verified, so it is not kept.
-        if not name or total is None or not MIN_TOTAL <= total <= MAX_TOTAL or not source_url:
+        if not name or total is None or not source_url:
             rejected += 1
             continue
 
@@ -179,8 +194,8 @@ def parse_response(
             HotelQuote(
                 name=name,
                 total=total,
-                nightly=_number(nightly_raw.get("extracted_lowest")),
-                total_before_taxes=_number(total_raw.get("extracted_before_taxes_fees")),
+                nightly=_money(nightly_raw.get("extracted_lowest")),
+                total_before_taxes=_money(total_raw.get("extracted_before_taxes_fees")),
                 currency=currency,
                 stars=stars,
                 rating=rating,
@@ -212,19 +227,28 @@ def _words(text: str) -> str:
 def pick_named(result: HotelSearchResult, wanted: str) -> HotelQuote | None:
     """The quote for the hotel the person asked for, or None.
 
-    A search by name also returns nearby hotels. Only a result whose name
-    matches the name asked for is kept: the feed's name must appear inside the
-    name asked for, or the other way round. If nothing matches, the answer is
-    "no price today". Another hotel's price is never used in its place.
+    A search by name also returns nearby hotels, so the match is strict. The
+    feed's name must be the name asked for, or every word of the feed's name
+    must be a whole word of the name asked for (people add the city). A hotel
+    whose name is only one word must match exactly. If nothing matches, or two
+    different hotels match, the answer is "no price today". Another hotel's
+    price is never used in its place.
     """
     target = _words(wanted)
+    target_words = set(target.split())
     if len(target) < 4:
         return None
+    matches: dict[str, HotelQuote] = {}
     for quote in result.quotes:
         name = _words(quote.name)
-        if len(name) >= 4 and (name in target or target in name):
-            return quote
-    return None
+        words = name.split()
+        exact = name == target
+        contained = len(words) >= 2 and set(words) <= target_words
+        if exact or contained:
+            matches.setdefault(name, quote)      # quotes are cheapest first
+    if len(matches) != 1:
+        return None
+    return next(iter(matches.values()))
 
 
 def search(params: dict[str, str], timeout: int = 60) -> dict[str, Any]:

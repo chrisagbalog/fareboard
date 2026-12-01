@@ -1,7 +1,11 @@
 """Live check that the flight feed, the hotel feed and the database all work.
 
 Uses the made-up example trip and a date about two months out, so nothing
-about a real trip appears in the public run log. Costs three searches.
+about a real trip appears in the public run log. Costs three searches, so it
+is started by hand from the Actions tab and never runs by itself.
+
+Its rows are marked 'example-trip-check' in the price history. They are test
+rows for a made-up trip and must be left out of every real comparison.
 
 What it does:
 1. Reads real fares for the example trip from the flight feed.
@@ -135,7 +139,8 @@ def main() -> int:
     match = hotels.pick_named(named, cheapest.name)
     shape = "one hotel's own record" if "properties" not in payload else "a list of hotels"
     if match is None:
-        fields = " ".join(sorted(str(key)[:30] for key in payload)[:25])
+        # Field names come from the feed, so they are cleaned before printing.
+        fields = " ".join(sorted(flights._clean_text(key, 30).replace(":", "") for key in payload)[:25])
         return fail(
             "Named hotel check failed",
             f"Searched for '{cheapest.name}' and got {shape} with {len(named.quotes)} usable rates; "

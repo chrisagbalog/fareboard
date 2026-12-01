@@ -74,7 +74,7 @@ def test_bad_prices_are_refused(settings, field, value):
 
 
 def test_unknown_fields_are_refused(settings):
-    with pytest.raises(add_price.EntryError, match="Unknown field"):
+    with pytest.raises(add_price.EntryError, match="unknown field"):
         add_price.build_row({**GOOD, "discount_code": "abc"}, settings, "hand-1")
 
 
@@ -103,7 +103,7 @@ def test_a_file_of_prices_is_saved_and_the_log_shows_counts_only(tmp_path, saved
     assert len(saved["rows"]) == 2
     out = capsys.readouterr().out
     assert "2 prices saved" in out
-    for private in ("812", "301", "Example", "rentals.example", "Galveston"):
+    for private in ("812", "301", "Example", "rentals.example", "Denver"):
         assert private not in out
 
 
@@ -131,3 +131,45 @@ def test_a_bad_file_or_missing_settings_fail_cleanly(tmp_path, saved, monkeypatc
     monkeypatch.delenv("TRIP_SETTINGS", raising=False)
     assert add_price.main(["--file", str(broken)]) == 1
     assert "rows" not in saved
+
+
+# ---- Added after the phase 1 security review ----
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("source_url", "https://"),
+        ("source_url", "https://localhost/quote"),
+        ("source_url", 'https://rentals.example/"x'),
+        ("read_on", "2099-01-01"),
+        ("price", 1e-9),
+        ("vendor", "<b>Example</b>"),
+    ],
+)
+def test_more_bad_prices_are_refused(settings, field, value):
+    with pytest.raises((add_price.EntryError, storage.StorageError)):
+        add_price.build_row({**GOOD, field: value}, settings, "hand-1")
+
+
+def test_a_field_name_from_the_file_cannot_write_its_own_log_line(tmp_path, saved, capfd):
+    prices = tmp_path / "prices.json"
+    prices.write_text(json.dumps([{**GOOD, "x\n::warning title=Injected::from the file": 1}]))
+    assert add_price.main(["--config", str(EXAMPLE), "--file", str(prices)]) == 1
+    seen = capfd.readouterr()
+    assert "Injected" not in seen.out + seen.err
+    assert seen.out.count("\n") == 1 and "1 unknown field(s)" in seen.out
+
+
+def test_plain_unknown_field_names_are_still_named(settings):
+    with pytest.raises(add_price.EntryError, match="discount_code"):
+        add_price.build_row({**GOOD, "discount_code": "abc"}, settings, "hand-1")
+
+
+def test_an_unexpected_fault_prints_one_fixed_line(monkeypatch, capfd):
+    def boom(args):
+        raise RuntimeError("812.40 at rentals.example")
+
+    monkeypatch.setattr(add_price, "_main", boom)
+    assert add_price.main(["--config", str(EXAMPLE), "--check-only"]) == 1
+    seen = capfd.readouterr()
+    assert seen.err == "" and "812" not in seen.out and "Nothing was saved" in seen.out

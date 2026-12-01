@@ -8,9 +8,10 @@ Where the trip settings come from, in order:
 If neither is there, the run stops without spending a search.
 
 What this run prints is public when it runs on GitHub Actions. So it prints
-counts and plain statuses only: never a place, a date, a price, the trip's
-label or anything else from the settings, and never the text of an error
-that could repeat one of those.
+the same fixed lines every day: never a place, a date, a price or a count, and
+never the text of an error. Even "prices appeared today" would say something
+about when the trip is, so what each source did, and why, is saved as private
+notes in the database instead.
 
 Run with:  python -m fareboard.collect
 """
@@ -33,6 +34,8 @@ SETTINGS_ENV = "TRIP_SETTINGS"
 
 # Guards on spending. The free plan allows 250 searches a month.
 MAX_SEARCHES_PER_RUN = 8
+# One flight search is spent per home airport every day.
+MAX_HOME_AIRPORTS = 4
 # Hotels a person names are searched one at a time, so the list is kept short.
 MAX_NAMED_HOTELS = 3
 # Only the cheapest few results of each search are kept, so the history stays
@@ -78,8 +81,8 @@ def say(level: str, title: str, message: str) -> None:
 class Budget:
     """Counts searches so one run can never spend more than the cap."""
 
-    def __init__(self, limit: int = MAX_SEARCHES_PER_RUN) -> None:
-        self.limit = limit
+    def __init__(self, limit: int | None = None) -> None:
+        self.limit = MAX_SEARCHES_PER_RUN if limit is None else limit
         self.used = 0
 
     def spend(self) -> bool:
@@ -99,10 +102,16 @@ def read_settings(config_path: str | None) -> Settings | None:
     try:
         # safe_load reads data only. It cannot run code hidden in the settings.
         raw = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except Exception:  # noqa: BLE001
         # The parser's own message can quote the settings, so it is not shown.
+        # Not every parser fault is a YAMLError (a bad date is a ValueError).
         raise ConfigError("The settings are not valid YAML.") from None
-    return parse_settings(raw)
+    try:
+        return parse_settings(raw)
+    except ConfigError:
+        raise
+    except Exception:  # noqa: BLE001
+        raise ConfigError("The settings have an unexpected shape.") from None
 
 
 def trip_dates(settings: Settings, option: str) -> tuple[date, date, date]:
@@ -131,11 +140,12 @@ def named_hotels(settings: Settings) -> list[str]:
     names = settings.assumptions.get("hotel_names") or []
     if not isinstance(names, list) or len(names) > MAX_NAMED_HOTELS:
         raise ConfigError(f"'hotel_names' must be a list of up to {MAX_NAMED_HOTELS} hotel names.")
-    cleaned = []
+    cleaned: list[str] = []
     for name in names:
         if not isinstance(name, str) or not 4 <= len(name.strip()) <= 120:
             raise ConfigError("Each entry in 'hotel_names' must be a hotel name of 4 to 120 characters.")
-        cleaned.append(name.strip())
+        if name.strip() not in cleaned:
+            cleaned.append(name.strip())
     return cleaned
 
 
@@ -150,6 +160,11 @@ def collect_flights(
     homes, destinations = fly.get("home_airports"), fly.get("destination_airports")
     if not isinstance(homes, list) or not isinstance(destinations, list):
         raise ConfigError("'fly' needs 'home_airports' and 'destination_airports' lists.")
+    if not all(isinstance(code, str) for code in [*homes, *destinations]):
+        raise ConfigError("Airport codes in 'fly' must be text, like \"CMH\".")
+    homes = list(dict.fromkeys(homes))            # a repeated airport is searched once
+    if len(homes) > MAX_HOME_AIRPORTS:
+        raise ConfigError(f"'home_airports' can list at most {MAX_HOME_AIRPORTS} airports.")
 
     rows: list[dict[str, Any]] = []
     status = NO_DATA
@@ -268,6 +283,19 @@ def collect_named_hotels(
     return status, rows, why.text()
 
 
+def keep_valid(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Drop any row that fails the storage checks, so one bad row cannot cost the rest."""
+    good, dropped = [], 0
+    for row in rows:
+        try:
+            storage.check_row(row)
+        except storage.StorageError:
+            dropped += 1
+        else:
+            good.append(row)
+    return good, dropped
+
+
 def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = None) -> int:
     today = today or datetime.now(timezone.utc).date()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -285,29 +313,56 @@ def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = No
             if named_hotels(settings):
                 jobs.append(("named hotels", collect_named_hotels))
 
-    rows: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
     faults = 0
     for name, job in jobs:
-        status, found, why = job(settings, run_id, budget, today)
-        rows.extend(found)
-        reason = f" Reason: {why}." if why else ""
+        try:
+            status, found, why = job(settings, run_id, budget, today)
+        except ConfigError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # An unexpected fault in one source must not cost the others.
+            status, found, why = FAULT, [], f"unexpected fault: {type(exc).__name__}"
+        rows, dropped = keep_valid(found)
+        if dropped:
+            why = "; ".join(part for part in (why, f"{dropped} rows failed the storage checks") if part)
+        # Each source is saved as soon as it is read, so a later fault cannot
+        # throw away prices that were already paid for with a search.
+        saved = 0
+        if rows:
+            try:
+                saved = len(storage.save(rows))
+            except storage.StorageError as exc:
+                status = FAULT
+                why = "; ".join(part for part in (why, f"not saved: {exc}") if part)
+        if status == OK and not saved:
+            status = NO_DATA
         if status == FAULT:
             faults += 1
-            say("error", f"{name} source", "The source could not be read. Details are kept out of this public log.")
-        elif status == NO_DATA:
-            say("warning", f"{name} source", f"No prices available today. Nothing was saved for this source.{reason}")
-        else:
-            # A source can be partly empty, for example one named hotel missing.
-            say("notice", f"{name} source", f"{len(found)} prices read.{reason}")
+        notes.append(
+            {"run_id": run_id, "source": name, "status": status, "prices_read": saved, "reason": why}
+        )
 
+    notes.append(
+        {
+            "run_id": run_id,
+            "source": "run",
+            "status": FAULT if faults else OK,
+            "prices_read": sum(note["prices_read"] for note in notes),
+            "reason": f"{budget.used} searches used",
+        }
+    )
     try:
-        saved = storage.save(rows)
-    except storage.StorageError as exc:
-        # StorageError messages are written to be free of the key and address.
-        say("error", "Price history", str(exc))
+        storage.save_notes(notes)
+    except storage.StorageError:
+        faults += 1
+
+    # The same lines every day. Details are in the private notes.
+    if faults:
+        say("error", "Daily run", "Something could not be read or saved. Details are kept out of this public log.")
         return 1
-    say("notice", "Daily run", f"{len(saved)} prices saved. {budget.used} searches used.")
-    return 1 if faults else 0
+    say("notice", "Daily run", "Finished. Details are saved privately, not in this public log.")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -321,6 +376,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    try:
+        return _main(args)
+    except Exception:  # noqa: BLE001
+        # Nothing unexpected may print a traceback into a public log: a
+        # traceback can show values from the settings.
+        say("error", "Daily run", "The run stopped on an unexpected fault. Details are kept out of this public log.")
+        return 1
+
+
+def _main(args: argparse.Namespace) -> int:
     try:
         settings = read_settings(args.config)
         if settings is None:

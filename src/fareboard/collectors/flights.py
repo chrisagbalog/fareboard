@@ -20,6 +20,19 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 ENDPOINT = "https://serpapi.com/search.json"
+# An answer larger than this is not a real search result.
+MAX_ANSWER_BYTES = 5_000_000
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse to follow a redirect, so a key is never sent on to another host."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def open_without_redirects(request: Any, timeout: int) -> Any:
+    return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)
 KEY_ENV = "SERPAPI_API_KEY"
 
 # A fare outside this range is far more likely to be a parsing fault than a
@@ -120,9 +133,12 @@ def parse_response(
     if payload.get("error"):
         raise NoFlightPrices(f"The feed reported: {_clean_text(payload['error'], 200)}")
 
-    meta = payload.get("search_metadata") or {}
+    meta = payload.get("search_metadata")
+    meta = meta if isinstance(meta, dict) else {}
     source_url = _clean_text(meta.get("google_flights_url"), 2000)
-    if not source_url.startswith("https://www.google.com/"):
+    # Only a Google Flights page is accepted as the link, and nothing that
+    # could break out of a link when it is shown on a web page.
+    if not source_url.startswith("https://www.google.com/travel/") or any(c in source_url for c in '"<> '):
         source_url = ""
     search_id = _clean_text(meta.get("id"), 64)
     collected_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -130,7 +146,8 @@ def parse_response(
     quotes: list[FlightQuote] = []
     rejected = 0
     for group in ("best_flights", "other_flights"):
-        for item in payload.get(group) or []:
+        listed = payload.get(group)
+        for item in listed if isinstance(listed, list) else []:
             price = item.get("price") if isinstance(item, dict) else None
             legs = item.get("flights") if isinstance(item, dict) else None
             valid_price = (
@@ -159,7 +176,11 @@ def parse_response(
                     search_id=search_id,
                     collected_at=collected_at,
                 )
-            except (KeyError, TypeError):
+            except (KeyError, TypeError, AttributeError):
+                rejected += 1
+                continue
+            # Every price must name who sells it.
+            if not all(quote.airlines) or not quote.origin or not quote.destination:
                 rejected += 1
                 continue
             quotes.append(quote)
@@ -187,8 +208,13 @@ def search(params: dict[str, str], timeout: int = 60) -> dict[str, Any]:
         raise FlightSourceError(f"No API key found. Set the {KEY_ENV} secret.")
     url = ENDPOINT + "?" + urllib.parse.urlencode({**params, "api_key": key})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
-            return json.loads(response.read().decode("utf-8"))
+        with open_without_redirects(url, timeout) as response:
+            raw = response.read(MAX_ANSWER_BYTES + 1)
+        if len(raw) > MAX_ANSWER_BYTES:
+            raise FlightSourceError("The feed's answer was too large to be a search result.")
+        return json.loads(raw.decode("utf-8"))
+    except FlightSourceError:
+        raise
     except urllib.error.HTTPError as exc:
         # Do not include exc.url or the request: both contain the key.
         detail = ""
@@ -197,5 +223,7 @@ def search(params: dict[str, str], timeout: int = 60) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
         raise FlightSourceError(f"The feed answered with HTTP {exc.code}. {detail}".strip()) from None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+    except Exception as exc:  # noqa: BLE001
+        # Any other fault (network, encoding, bad JSON, deep nesting). Only the
+        # kind of fault is reported: its own text can contain the request.
         raise FlightSourceError(f"The feed could not be read: {type(exc).__name__}.") from None

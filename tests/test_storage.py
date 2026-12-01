@@ -81,7 +81,7 @@ def test_save_sends_rows_and_returns_what_was_stored(env, monkeypatch):
         seen["apikey"] = request.get_header("Apikey")
         return FakeResponse(json.dumps([{**GOOD, "id": 7}]).encode())
 
-    monkeypatch.setattr(storage.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(storage, "open_without_redirects", fake)
     stored = storage.save([GOOD])
     assert stored[0]["id"] == 7
     assert seen["method"] == "POST"
@@ -94,13 +94,13 @@ def test_a_bad_row_stops_the_whole_save(env, monkeypatch):
     def never(request, timeout):
         raise AssertionError("nothing should be sent")
 
-    monkeypatch.setattr(storage.urllib.request, "urlopen", never)
+    monkeypatch.setattr(storage, "open_without_redirects", never)
     with pytest.raises(storage.StorageError):
         storage.save([GOOD, {**GOOD, "price": -1}])
 
 
 def test_unconfirmed_rows_are_an_error(env, monkeypatch):
-    monkeypatch.setattr(storage.urllib.request, "urlopen", lambda r, timeout: FakeResponse(b"[]"))
+    monkeypatch.setattr(storage, "open_without_redirects", lambda r, timeout: FakeResponse(b"[]"))
     with pytest.raises(storage.StorageError, match="confirm"):
         storage.save([GOOD])
 
@@ -111,7 +111,7 @@ def test_errors_never_leak_the_key_or_address(env, monkeypatch):
             request.full_url, 401, "Unauthorized", {}, io.BytesIO(b'{"message":"Invalid API key"}')
         )
 
-    monkeypatch.setattr(storage.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(storage, "open_without_redirects", boom)
     with pytest.raises(storage.StorageError) as caught:
         storage.save([GOOD])
     text = str(caught.value)
@@ -127,7 +127,7 @@ def test_read_run_filters_by_run_id(env, monkeypatch):
         seen["url"] = request.full_url
         return FakeResponse(json.dumps([{**GOOD, "id": 7}]).encode())
 
-    monkeypatch.setattr(storage.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(storage, "open_without_redirects", fake)
     assert storage.read_run("test-1")[0]["id"] == 7
     assert "run_id=eq.test-1" in seen["url"]
 
@@ -145,3 +145,135 @@ def test_flight_quote_becomes_a_valid_row():
 def test_storage_has_no_way_to_change_or_delete():
     names = [name for name in dir(storage) if not name.startswith("_")]
     assert not any(word in name.lower() for name in names for word in ("delete", "update", "remove"))
+
+
+# ---- Added after the phase 1 security review ----
+
+def test_only_adding_and_reading_are_possible(env, monkeypatch):
+    """Append-only is checked by ability, not by function names."""
+    def never(request, timeout):
+        raise AssertionError("nothing should be sent")
+
+    monkeypatch.setattr(storage, "open_without_redirects", never)
+    for method in ("DELETE", "PATCH", "PUT"):
+        with pytest.raises(storage.StorageError, match="Only adding and reading"):
+            storage._request(method, "?id=gt.0")
+
+
+def test_database_error_text_is_never_repeated(env, monkeypatch):
+    def boom(request, timeout):
+        raise urllib.error.HTTPError(
+            request.full_url, 400, "Bad Request", {},
+            io.BytesIO(b'{"message":"Failing row contains (Quuxville, 2028-03-11, 480)"}'),
+        )
+
+    monkeypatch.setattr(storage, "open_without_redirects", boom)
+    with pytest.raises(storage.StorageError) as caught:
+        storage.save([GOOD])
+    assert str(caught.value) == "The database answered with HTTP 400."
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://project-ref-do-not-leak .supabase.co",
+        "https://project-ref-do-not-leak.supabase.co/rest/v1",
+        "https://project-ref-do-not-leak.supabase.co?x=1",
+        "https://",
+        "ftp://project-ref-do-not-leak.supabase.co",
+    ],
+)
+def test_a_mistyped_address_is_refused_without_showing_it(monkeypatch, address):
+    monkeypatch.setenv(storage.URL_ENV, address)
+    monkeypatch.setenv(storage.KEY_ENV, SECRET)
+    with pytest.raises(storage.StorageError) as caught:
+        storage.save([GOOD])
+    assert "do-not-leak" not in str(caught.value) and SECRET not in str(caught.value)
+
+
+def test_any_network_fault_becomes_a_fixed_error(env, monkeypatch):
+    import http.client
+
+    for fault in (http.client.InvalidURL("project-ref-do-not-leak"), ConnectionResetError(), UnicodeDecodeError("utf-8", b"", 0, 1, "x")):
+        def boom(request, timeout, fault=fault):
+            raise fault
+
+        monkeypatch.setattr(storage, "open_without_redirects", boom)
+        with pytest.raises(storage.StorageError) as caught:
+            storage.save([GOOD])
+        assert "do-not-leak" not in str(caught.value)
+        assert caught.value.__cause__ is None
+
+
+def test_the_key_is_never_sent_on_to_another_host():
+    """A redirect from the database must not carry the key to a second host."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Second(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(dict(self.headers))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+        def log_message(self, *args):
+            pass
+
+    second = http.server.HTTPServer(("127.0.0.1", 0), Second)
+
+    class First(Second):
+        def do_POST(self):
+            self.send_response(307)
+            self.send_header("Location", f"http://127.0.0.1:{second.server_port}/rest/v1/x")
+            self.end_headers()
+
+    first = http.server.HTTPServer(("127.0.0.1", 0), First)
+    for server in (first, second):
+        threading.Thread(target=server.handle_request, daemon=True).start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{first.server_port}/rest/v1/x", data=b"[]", method="POST",
+        headers={"apikey": SECRET, "Authorization": f"Bearer {SECRET}"},
+    )
+    with pytest.raises(urllib.error.HTTPError):
+        storage.open_without_redirects(request, 5)
+    first.server_close()
+    second.server_close()
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("price", float("nan")),
+        ("price", float("inf")),
+        ("price", 1e-9),
+        ("vendor", "<img src=x onerror=alert(1)>"),
+        ("vendor", "Example\nAir"),
+        ("source_url", "https://"),
+        ("source_url", 'https://evil.example/"onmouseover="x'),
+        ("source_url", "https://localhost"),
+    ],
+)
+def test_values_unsafe_to_store_or_show_are_refused(field, value):
+    with pytest.raises(storage.StorageError):
+        storage.check_row({**GOOD, field: value})
+
+
+def test_run_notes_are_checked_and_sent_to_their_own_table(env, monkeypatch):
+    seen = {}
+
+    def fake(request, timeout):
+        seen["url"] = request.full_url
+        seen["method"] = request.get_method()
+        return FakeResponse(b"[]")
+
+    monkeypatch.setattr(storage, "open_without_redirects", fake)
+    good = {"run_id": "daily-1", "source": "flights", "status": "ok", "prices_read": 2, "reason": ""}
+    storage.save_notes([good])
+    assert seen == {"url": f"{ADDRESS}/rest/v1/run_notes", "method": "POST"}
+    for bad in ({**good, "status": "great"}, {**good, "prices_read": -1}, {**good, "source": ""}):
+        with pytest.raises(storage.StorageError):
+            storage.save_notes([bad])

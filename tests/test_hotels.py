@@ -152,7 +152,8 @@ def test_a_single_hotel_record_is_read_as_a_list_of_one():
     [
         ("Sample Suites", "Sample Suites"),
         ("sample suites, Example City", "Sample Suites"),     # person adds the city
-        ("Example Harbor", "Example Harbor Hotel"),           # feed's name is longer
+        ("Example Harbor", None),                             # feed's name is longer: not the same hotel
+        ("Suites", None),                                     # part of a name is not a match
         ("Another Hotel Entirely", None),
         ("Sam", None),                                        # too short to trust
     ],
@@ -166,3 +167,66 @@ def test_named_row_records_what_was_asked_for():
     row = storage.hotel_row(parse().quotes[1], "run-9", "t", requested="Sample Suites Example City")
     storage.check_row(row)
     assert row["details"]["requested_hotel"] == "Sample Suites Example City"
+
+
+def _result(*names_and_totals):
+    props = [
+        {"type": "hotel", "name": name, "total_rate": {"extracted_lowest": total}}
+        for name, total in names_and_totals
+    ]
+    return hotels.parse_response({"search_metadata": SAMPLE["search_metadata"], "properties": props}, IN, OUT, 2)
+
+
+def test_a_named_hotel_is_never_swapped_for_a_cheaper_neighbour():
+    # Found by the phase 1 security review: a loose match stored a different hotel.
+    nearby = _result(("Lake", 45), ("Harbor Inn Express Airport", 60), ("Grand Harbor Inn", 210))
+    assert hotels.pick_named(nearby, "Grand Harbor Inn Lakeside").name == "Grand Harbor Inn"
+    assert hotels.pick_named(nearby, "Harbor Inn") is None
+
+
+def test_two_hotels_that_both_match_give_no_price():
+    both = _result(("Harbor Inn", 90), ("Grand Harbor", 120))
+    assert hotels.pick_named(both, "Grand Harbor Inn") is None
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -99999.0, 3, 20001, "150", True])
+def test_out_of_range_side_figures_are_dropped_not_stored(bad):
+    record = {
+        "search_metadata": SAMPLE["search_metadata"],
+        "properties": [{
+            "type": "hotel", "name": "Sample Suites",
+            "rate_per_night": {"extracted_lowest": bad},
+            "total_rate": {"extracted_lowest": 150, "extracted_before_taxes_fees": bad},
+        }],
+    }
+    quote = hotels.parse_response(record, IN, OUT, 2).quotes[0]
+    assert quote.nightly is None and quote.total_before_taxes is None
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_a_total_that_is_not_a_real_number_is_rejected(bad):
+    result = _result(("Sample Suites", bad))
+    assert result.quotes == () and result.rejected == 1
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://evil.example/\"onmouseover=\"alert(1)",
+        "https://evil.example/<script>",
+        "https://",
+        "https://localhost/",
+        "javascript:alert(1)",
+    ],
+)
+def test_unsafe_hotel_links_are_not_kept(link):
+    record = {
+        "search_metadata": SAMPLE["search_metadata"],
+        "properties": [{"type": "hotel", "name": "Sample Suites", "link": link, "total_rate": {"extracted_lowest": 150}}],
+    }
+    assert hotels.parse_response(record, IN, OUT, 2).quotes[0].hotel_url == ""
+
+
+def test_only_a_google_travel_page_is_accepted_as_the_search_link():
+    payload = {**SAMPLE, "search_metadata": {"id": "x", "google_hotels_url": "https://www.google.com/url?q=https://evil.example"}}
+    assert hotels.parse_response(payload, IN, OUT, 2).quotes == ()

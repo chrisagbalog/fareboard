@@ -63,10 +63,15 @@ anything.
 - **Ask before anything that cannot be undone:** deleting files, branches or
   data, rewriting history, or changing repository settings.
 - **Spending:** the price feed's free plan allows 250 searches a month. The
-  daily run uses one flight search per home airport each day, and once a
-  week one hotel search plus one for each hotel named in `hotel_names` (up to
-  3). It is capped at 8 searches a run. The live source check costs three
-  searches per run and only runs when collector or storage code changes. Do not add anything that runs searches on every push.
+  daily run uses one flight search per home airport each day (at most 4
+  airports), and once a week one hotel search plus one for each hotel named in
+  `hotel_names` (up to 3). It is capped at 8 searches a run. The live source
+  check costs three searches and is started by hand only. Do not add anything
+  that runs searches on a push or a pull request.
+- **Nothing that holds a key runs on a pull request.** A workflow on a pull
+  request runs that pull request's own code, so it could read the keys before
+  the owner reviewed it. Only `ci.yml` runs on pull requests, and it has no
+  secrets.
 - **Pin everything.** Python packages are pinned to exact versions. GitHub
   Actions are pinned to a full commit SHA with the version in a comment. Look
   up the current release before adding one; do not rely on memory.
@@ -95,10 +100,10 @@ PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml --file pr
 | `src/fareboard/collect.py` | The daily run: read today's prices and save them |
 | `src/fareboard/add_price.py` | Saves prices a person read by hand (train, rentals) |
 | `src/fareboard/check_sources.py` | Live check of the feeds and the database |
-| `db/schema.sql` | The price history table |
+| `db/schema.sql` | The price history and run notes tables, and their access rules |
 | `tests/` | Tests; fixtures are made-up data in the real response shape |
 | `.github/workflows/ci.yml` | Tests and a secret scan on every change |
-| `.github/workflows/source-check.yml` | The live check |
+| `.github/workflows/source-check.yml` | The live check, started by hand |
 | `.github/workflows/daily.yml` | The daily run, on a schedule |
 
 ## Secrets, by name
@@ -125,18 +130,35 @@ PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml --file pr
   rate. A hotel night is filed under the `fly` option and reused by any other
   option that stays the same night.
 - **A hotel tracked by name is never swapped for another.** A search by name
-  also returns nearby hotels. Only a result whose name matches is kept; with
-  no match the answer is "no price today".
+  also returns nearby hotels, so the match is strict: the feed's name must be
+  the name asked for, or all of its words must be whole words of the name
+  asked for. With no match, or two matches, the answer is "no price today".
 - **Train and rental prices are read by a person, about once a week.** This
   was decided after reading the sites' terms, not because automation was too
   hard. Hand-read rows carry `read_by: person` and the day they were read, so
   the page can show how fresh each one is.
-- **The daily run's log is public.** It prints counts and plain statuses only:
-  never a place, a date, a price or the text of a feed error. A test enforces
-  this; keep it passing.
+- **The daily run's log is public, so it says the same thing every day.** It
+  prints one fixed line when it finishes and one fixed line when something
+  fails: never a place, a date, a price, a count or the text of an error. Even
+  "prices appeared today" would date the trip. What each source did, and why,
+  goes to the private `run_notes` table. Nothing may print a traceback: both
+  entry points catch every fault and print a fixed line. Tests enforce all of
+  this on stdout and stderr; keep them passing.
+- **Append-only is enforced by the database,** not only by this code. The
+  schema takes away every right except adding and reading rows, and triggers
+  refuse a change, a delete or a truncate for everyone.
+- **Each source is saved as soon as it is read,** and a row that fails the
+  storage checks is dropped by itself, so one fault cannot cost prices that
+  were already paid for with a search.
+- **Rows marked `example-trip-check` are test rows** written by the live
+  check for the made-up trip. Leave them out of every real comparison.
+- **Stored text is untrusted when shown.** Names and links come from a feed or
+  a file. Storage refuses markup and odd links, and the page must still escape
+  every value and build links only from checked https addresses.
 - **"No prices today" is not a failure.** A feed that answers with nothing
-  (for example, fares not on sale yet) gives a warning. A feed that cannot be
-  read at all fails the run, so GitHub emails the owner.
+  (for example, fares not on sale yet) is recorded in the private notes and
+  the run still passes. A feed that cannot be read at all fails the run, so
+  GitHub emails the owner.
 - **Standard library first.** The collectors use Python's built-in HTTP tools
   to keep dependencies few. Add a package only when it clearly earns its place.
 

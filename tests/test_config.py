@@ -70,3 +70,22 @@ def test_settings_file_cannot_run_code(tmp_path):
     hostile.write_text("trip: !!python/object/apply:os.system ['echo hacked']\n")
     with pytest.raises(yaml.YAMLError):
         load_settings(hostile)
+
+
+# ---- Added after the phase 1 security review ----
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: r.update(assumptions=["a list"]),
+        lambda r: r.update(alerts="text"),
+        lambda r: r.update(shared_van=[1]),
+        lambda r: r.update(trip=["a list"]),
+        lambda r: r["options"].update({("a", "b"): {"enabled": True}}),
+        lambda r: r["options"].update({7: {"enabled": True}}),
+    ],
+)
+def test_wrongly_shaped_sections_give_a_clear_error_not_a_crash(raw, change):
+    change(raw)
+    with pytest.raises(ConfigError):
+        parse_settings(raw)
