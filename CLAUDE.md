@@ -87,6 +87,7 @@ python -m pytest -q                   # run all tests
 PYTHONPATH=src python -m fareboard.check_sources   # live check; needs the three secrets
 PYTHONPATH=src python -m fareboard.collect --config config/trip.yaml   # one daily run
 PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml --file prices.json   # save hand-read prices
+PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE: print the totals; never in Actions
 ```
 
 ## Layout
@@ -99,8 +100,11 @@ PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml --file pr
 | `src/fareboard/storage.py` | Saves and reads price rows (append-only) |
 | `src/fareboard/collect.py` | The daily run: read today's prices and save them |
 | `src/fareboard/add_price.py` | Saves prices a person read by hand (train, rentals) |
+| `src/fareboard/cost_model.py` | Adds stored prices up into one total per option and van size |
+| `src/fareboard/compare.py` | Prints the totals for the real trip; private, refuses to run in Actions |
 | `src/fareboard/check_sources.py` | Live check of the feeds and the database |
 | `db/schema.sql` | The price history and run notes tables, and their access rules |
+| `db/migrations/` | Changes to run once on a database set up before them |
 | `tests/` | Tests; fixtures are made-up data in the real response shape |
 | `.github/workflows/ci.yml` | Tests and a secret scan on every change |
 | `.github/workflows/source-check.yml` | The live check, started by hand |
@@ -159,6 +163,17 @@ PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml --file pr
   (for example, fares not on sale yet) is recorded in the private notes and
   the run still passes. A feed that cannot be read at all fails the run, so
   GitHub emails the owner.
+- **A total is only shown when nothing is missing.** The cost model never
+  fills a gap: a missing price, figure or count marks the option incomplete
+  and names what is missing. A van size with no published fuel economy has
+  no gas line and so no total.
+- **Published figures live in the price history too,** filed under the
+  `shared` option with a `unit` (total, per_gallon, per_day, per_person_day)
+  and, for gas, a `region`. Counts the owner chooses (miles, meal days, mpg
+  with its source) live in the trip settings.
+- **Every line links to where the price can be booked or checked,** and
+  shows when it was read. Hand-read prices older than 14 days are flagged
+  stale but still counted. Links are only kept if they are plain https.
 - **Standard library first.** The collectors use Python's built-in HTTP tools
   to keep dependencies few. Add a package only when it clearly earns its place.
 

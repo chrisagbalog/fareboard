@@ -1,0 +1,232 @@
+"""Cost model tests. Every row here is MADE UP, for the made-up example trip."""
+
+import os
+from datetime import date
+from pathlib import Path
+
+import pytest
+import yaml
+
+from fareboard import compare, cost_model
+from fareboard.config import parse_settings
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "config" / "trip.example.yaml"
+TODAY = date(2027, 6, 15)
+LABEL = "Example family reunion in Denver"
+
+
+def settings_with(**extra):
+    raw = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    raw["options"]["auto_train"]["enabled"] = True
+    raw["assumptions"].update({
+        "drive_miles": {"total": 1000, "by_region": {"midwest": 600, "rocky_mountain": 400},
+                        "source_url": "https://route.example.com/a"},
+        "auto_train_drive_miles": {"value": 50, "source_url": "https://route.example.com/b"},
+        "van_mpg": {"12_passenger": {"value": 15, "source_url": "https://maker.example.com/12"},
+                    "minivan": {"value": 25, "source_url": "https://maker.example.com/mv"}},
+        "meal_days": {"fly": 2, "auto_train": 2, "rental_van_round_trip": 3,
+                      "rental_van_one_way": 3, "own_vehicle": 3},
+    })
+    raw["assumptions"].update(extra)
+    return parse_settings(raw)
+
+
+_ids = iter(range(1, 10_000))
+
+
+def row(option, item, price, vendor="Example Vendor", read_by="person", read_on="2027-06-10",
+        trip=LABEL, travelers=4, url="https://vendor.example.com/book", **details):
+    d = {"trip": trip, **details}
+    if read_by == "person":
+        d.update(read_by="person", read_on=read_on)
+    return {
+        "id": next(_ids), "trip_option": option, "cost_item": item, "vendor": vendor, "price": price,
+        "travelers": travelers, "source_url": url, "collected_at": f"{read_on}T12:00:00+00:00", "details": d,
+    }
+
+
+def full_rows():
+    """A made-up price for everything every option needs."""
+    return [
+        row("fly", "airfare", 1200, vendor="Example Air", read_by="feed"),
+        row("fly", "airfare", 1500, vendor="Sample Air", read_by="feed"),
+        row("fly", "hotel_stay", 180, vendor="Example Inn", read_by="feed", check_in="2028-03-11"),
+        row("fly", "bag_fees", 140),
+        row("fly", "airport_parking", 90),
+        row("fly", "airport_ride", 60, vendor="Example Rides"),
+        row("fly", "airport_transfer", 120),
+        row("auto_train", "coach_fares", 400, leg="outbound"),
+        row("auto_train", "coach_fares", 420, leg="return"),
+        row("auto_train", "vehicle_fee", 250, leg="outbound"),
+        row("auto_train", "vehicle_fee", 260, leg="return"),
+        row("rental_van_round_trip", "rental_total", 900, vehicle_size="12_passenger", leg="round_trip"),
+        row("rental_van_round_trip", "rental_total", 700, vehicle_size="minivan", leg="round_trip"),
+        row("rental_van_round_trip", "rental_total", 1000, vehicle_size="15_passenger", leg="round_trip"),
+        row("rental_van_one_way", "rental_total", 300, vehicle_size="12_passenger", leg="outbound"),
+        row("rental_van_one_way", "rental_total", 320, vehicle_size="12_passenger", leg="return"),
+        row("rental_van_one_way", "rental_total", 200, vehicle_size="minivan", leg="outbound"),
+        row("rental_van_one_way", "rental_total", 210, vehicle_size="minivan", leg="return"),
+        row("rental_van_one_way", "ride", 30, leg="outbound"),
+        row("rental_van_one_way", "ride", 35, leg="return"),
+        row("shared", "port_parking", 20, vendor="Example Port", unit="per_day"),
+        row("shared", "gas_price", 3.0, vendor="Example Energy Office", unit="per_gallon", region="midwest"),
+        row("shared", "gas_price", 3.5, vendor="Example Energy Office", unit="per_gallon", region="rocky_mountain"),
+        row("shared", "meal_allowance", 50, vendor="Example Allowance Office", unit="per_person_day"),
+        row("shared", "tolls", 45),
+    ]
+
+
+def find(results, option, size=None):
+    return next(r for r in results if r.option == option and r.vehicle_size == size)
+
+
+def test_every_option_is_complete_with_full_data():
+    # The 15-passenger van has no published fuel economy in these settings;
+    # that case has its own test below.
+    results = [r for r in cost_model.build_all(settings_with(), full_rows(), today=TODAY)
+               if r.vehicle_size != "15_passenger"]
+    assert results and all(r.complete for r in results), [(r.option, r.vehicle_size, r.missing) for r in results]
+
+
+def test_fly_total_adds_every_line():
+    r = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY), "fly")
+    # cheapest airfare 1200, hotel 180, bags 140, cheaper of parking/ride 60,
+    # transfer 120, meals 50 x 4 travelers x 2 days
+    assert r.total == 1200 + 180 + 140 + 60 + 120 + 400
+
+
+def test_round_trip_van_adds_gas_parking_and_tolls():
+    r = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY),
+             "rental_van_round_trip", "12_passenger")
+    gas = 600 / 15 * 3.0 + 400 / 15 * 3.5
+    parking = 20 * 8  # arrive and leave days both counted
+    meals = 50 * 4 * 3
+    assert r.total == round(900 + gas + 45 + parking + meals, 2)
+
+
+def test_one_way_has_hotel_and_rides_but_no_parking():
+    r = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY),
+             "rental_van_one_way", "minivan")
+    labels = [line.label for line in r.lines]
+    assert "Hotel night" in labels and "Ride, hotel to port" in labels
+    assert "Port parking" not in labels
+
+
+def test_own_vehicle_uses_mileage_rate_and_adds_no_gas():
+    r = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY), "own_vehicle")
+    assert not any(line.label.startswith("Gas") for line in r.lines)
+    driving = next(line for line in r.lines if line.label == "Driving")
+    assert driving.amount == round(1000 * 0.76, 2)
+
+
+def test_missing_price_means_no_total():
+    rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"]
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert r.total is None and "Checked bags" in r.missing
+
+
+def test_size_without_published_mpg_is_incomplete_not_guessed():
+    r = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY),
+             "rental_van_round_trip", "15_passenger")
+    assert r.total is None
+    assert any("no published fuel economy" in m for m in r.missing)
+
+
+def test_unset_count_is_reported_not_assumed():
+    s = settings_with(meal_days={})
+    r = find(cost_model.build_all(s, full_rows(), today=TODAY), "fly")
+    assert any("Meals" in m and "not set" in m for m in r.missing)
+
+
+def test_test_rows_and_other_trips_are_ignored():
+    rows = full_rows() + [
+        row("fly", "airfare", 1, vendor="Test", read_by="feed", trip="example-trip-check"),
+        row("fly", "airfare", 2, vendor="Other", read_by="feed", trip="Someone else's trip"),
+    ]
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert next(line for line in r.lines if line.label == "Airfare").amount == 1200
+
+
+def test_only_the_newest_feed_day_counts():
+    rows = full_rows() + [row("fly", "airfare", 500, vendor="Gone Air", read_by="feed", read_on="2027-06-01")]
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert next(line for line in r.lines if line.label == "Airfare").vendor == "Example Air"
+
+
+def test_newer_hand_reading_replaces_older_one():
+    rows = full_rows() + [row("fly", "bag_fees", 99, read_on="2027-06-01")]
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert next(line for line in r.lines if line.label == "Checked bags").amount == 140
+
+
+def test_two_vehicles_from_one_vendor_on_one_day_are_both_kept():
+    rows = [r for r in full_rows() if not (r["cost_item"] == "rental_total" and r["details"].get("vehicle_size") == "minivan"
+                                          and r["details"].get("leg") == "round_trip")]
+    rows += [row("rental_van_round_trip", "rental_total", 650, vehicle_size="minivan", leg="round_trip"),
+             row("rental_van_round_trip", "rental_total", 720, vehicle_size="minivan", leg="round_trip")]
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "rental_van_round_trip", "minivan")
+    assert next(line for line in r.lines if line.label.startswith("Van rental")).amount == 650
+
+
+def test_old_hand_reading_is_flagged_stale_but_counted():
+    rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"]
+    rows.append(row("fly", "bag_fees", 140, read_on="2027-05-01"))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert r.complete and r.stale
+
+
+def test_hotel_must_be_for_the_right_night():
+    rows = [r for r in full_rows() if r["cost_item"] != "hotel_stay"]
+    rows.append(row("fly", "hotel_stay", 150, read_by="feed", check_in="2028-03-10"))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert "Hotel night" in r.missing
+
+
+def test_airfare_for_the_wrong_party_size_is_not_used():
+    rows = [r for r in full_rows() if r["cost_item"] != "airfare"]
+    rows.append(row("fly", "airfare", 600, read_by="feed", travelers=2))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert r.total is None
+
+
+def test_friends_split_van_costs_and_hide_the_minivan():
+    s = settings_with()
+    alone = find(cost_model.build_all(s, full_rows(), today=TODAY), "rental_van_round_trip", "12_passenger")
+    shared = cost_model.build_all(s, full_rows(), friends=True, today=TODAY)
+    assert all(r.vehicle_size != "minivan" for r in shared)
+    r = find(shared, "rental_van_round_trip", "12_passenger")
+    assert r.shared_with_friends
+    meals = 50 * 4 * 3
+    assert r.total == pytest.approx((alone.total - meals) / 2 + meals, abs=0.02)
+
+
+@pytest.mark.parametrize("bad", ["javascript:alert(1)", "http://plain.example.com", 'https://x.example.com/"><b>',
+                                 "https://nodot/", None])
+def test_only_plain_https_links_are_kept(bad):
+    assert cost_model.safe_link(bad) == ""
+
+
+def test_a_row_without_a_safe_link_is_not_used():
+    rows = [r for r in full_rows() if r["cost_item"] != "tolls"]
+    rows.append(row("shared", "tolls", 10, url="javascript:alert(1)"))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "own_vehicle")
+    assert "Tolls" in r.missing
+
+
+def test_every_line_names_a_vendor_and_link():
+    for r in cost_model.build_all(settings_with(), full_rows(), today=TODAY):
+        for line in r.lines:
+            assert line.vendor and line.link.startswith("https://")
+
+
+def test_compare_refuses_to_run_in_github_actions(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert compare.main(["--config", str(EXAMPLE)]) == 1
+    out = capsys.readouterr().out
+    assert "does not run in GitHub Actions" in out
+
+
+def test_render_lists_missing_items_and_cheapest():
+    text = compare.render(cost_model.build_all(settings_with(), full_rows(), today=TODAY))
+    assert text.startswith("Cheapest complete option:")
+    assert "missing" in text  # the 15-passenger van has no published mpg

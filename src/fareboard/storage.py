@@ -18,7 +18,7 @@ import urllib.request
 from typing import Any
 
 from fareboard.collectors.flights import open_without_redirects
-from fareboard.config import KNOWN_OPTIONS
+from fareboard.config import STORED_OPTIONS
 
 URL_ENV = "SUPABASE_URL"
 KEY_ENV = "SUPABASE_SECRET_KEY"
@@ -38,7 +38,7 @@ def check_row(row: dict[str, Any]) -> None:
     for name in REQUIRED:
         if row.get(name) in (None, ""):
             raise StorageError(f"A price row is missing '{name}'.")
-    if row["trip_option"] not in KNOWN_OPTIONS:
+    if row["trip_option"] not in STORED_OPTIONS:
         raise StorageError(f"Unknown trip option {row['trip_option']!r}.")
     price = row["price"]
     if (
@@ -150,6 +150,19 @@ def save_notes(notes: list[dict[str, Any]]) -> None:
 def read_run(run_id: str) -> list[dict[str, Any]]:
     """Read back the rows saved by one run."""
     query = "?" + urllib.parse.urlencode({"run_id": f"eq.{run_id}", "select": "*", "order": "id.asc"})
+    rows = _request("GET", query)
+    return rows if isinstance(rows, list) else []
+
+
+def read_trip(trip_label: str) -> list[dict[str, Any]]:
+    """Read every row saved for one trip, oldest first.
+
+    Rows are matched on the trip label kept in each row's details, so test
+    rows from the made-up example trip never come back for a real trip.
+    """
+    query = "?" + urllib.parse.urlencode(
+        {"details->>trip": f"eq.{trip_label}", "select": "*", "order": "id.asc", "limit": "5000"}
+    )
     rows = _request("GET", query)
     return rows if isinstance(rows, list) else []
 

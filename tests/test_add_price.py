@@ -173,3 +173,23 @@ def test_an_unexpected_fault_prints_one_fixed_line(monkeypatch, capfd):
     assert add_price.main(["--config", str(EXAMPLE), "--check-only"]) == 1
     seen = capfd.readouterr()
     assert seen.err == "" and "812" not in seen.out and "Nothing was saved" in seen.out
+
+
+# ---- Published figures filed under 'shared' ----
+
+def test_shared_figure_with_unit_and_region(settings):
+    from fareboard.add_price import build_row
+    entry = {"option": "shared", "item": "gas_price", "vendor": "Example Energy Office", "price": 3.25,
+             "source_url": "https://energy.example.com/weekly", "unit": "per_gallon", "region": "midwest"}
+    row = build_row(entry, settings, "run-1")
+    assert row["trip_option"] == "shared"
+    assert row["details"]["unit"] == "per_gallon" and row["details"]["region"] == "midwest"
+
+
+@pytest.mark.parametrize("field,value", [("unit", "per_week"), ("region", "Midwest!"), ("region", 5)])
+def test_bad_unit_or_region_is_refused(settings, field, value):
+    from fareboard.add_price import EntryError, build_row
+    entry = {"option": "shared", "item": "gas_price", "vendor": "Example Energy Office", "price": 3.25,
+             "source_url": "https://energy.example.com/weekly", field: value}
+    with pytest.raises(EntryError, match=field):
+        build_row(entry, settings, "run-1")

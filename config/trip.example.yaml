@@ -60,6 +60,23 @@ assumptions:
   # hotel_names:
   #   - "Example Grand Hotel Denver"
   #   - "Sample Suites Denver"
+  # ---- Used by the cost model to add each option up. ----
+  # Each is a published figure with its source, or a count you choose. Leave
+  # one out and the options that need it show as incomplete, never guessed.
+  # Driving distance, read from a published route planner. Gas is priced per
+  # region, so split the miles by the regions you have gas prices for.
+  # drive_miles:
+  #   total: 2440
+  #   by_region: {rocky_mountain: 1220, midwest: 1220}
+  #   source_url: "https://www.example.com/route"
+  # Miles driven at the destination when a train carries the car (auto_train).
+  # auto_train_drive_miles: {value: 40, source_url: "https://www.example.com/route"}
+  # Fuel economy for each rental size, as published by the maker. A size with
+  # no published figure is left out, and its gas shows as missing.
+  # van_mpg:
+  #   minivan: {value: 22, source_url: "https://www.example.com/minivan-specs"}
+  # Days of meals on the road for each option (meals on board are included).
+  # meal_days: {fly: 2, rental_van_round_trip: 4, own_vehicle: 4}
   # Optional. Children's ages change hotel prices. List them here and they are
   # counted as children; everyone else in 'travelers' is counted as an adult.
   # hotel_children_ages: [6, 9]
