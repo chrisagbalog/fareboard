@@ -5,9 +5,8 @@ real prices every day, adds each travel option up as one total, and says when
 to book. The repository is public and built so other people can copy it and
 run it for their own trip.
 
-The owner is learning to code. Explain what you are doing in plain language,
-define a technical term the first time you use it, and say why a choice was
-made, not only what it was.
+Explain changes in plain language, define a technical term the first time you
+use it, and say why each choice was made, not only what it was.
 
 ## Rules that override everything else
 
