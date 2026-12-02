@@ -24,6 +24,10 @@ The cost items each option needs:
 Published figures used by several options are filed under 'shared':
 port_parking (per_day), gas_price (per_gallon, one row per region),
 meal_allowance (per_person_day) and tolls (total).
+
+Tolls can instead be set in the trip settings, with a source link. That is
+the only way to say a route has none: the price history refuses a price of
+zero, so "no tolls" cannot be stored there as a row.
 """
 
 from __future__ import annotations
@@ -148,13 +152,28 @@ def _latest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if feed:
         newest = max(_read_day(r) for r in feed)
         kept += [r for r in feed if _read_day(r) == newest]
-    # Every reading from a key's newest day is kept: one vendor can list two
-    # vehicles in the same size class (a 7- and an 8-seat minivan) that day.
-    newest_day: dict[tuple, date] = {}
+    # For each key, only the newest save counts. A save is one run of the
+    # entry command, so every reading saved together is kept: one vendor can
+    # list two vehicles in the same size class (a 7- and an 8-seat minivan).
+    # A figure saved again later, even on the same day, replaces the earlier
+    # one. Rows are never changed, so a correction is always a new save.
+    newest: dict[tuple, dict[str, Any]] = {}
     for row in hand:
         key = _hand_key(row)
-        newest_day[key] = max(newest_day.get(key, _read_day(row)), _read_day(row))
-    return kept + [r for r in hand if _read_day(r) == newest_day[_hand_key(r)]]
+        if key not in newest or _save_order(row) > _save_order(newest[key]):
+            newest[key] = row
+    return kept + [r for r in hand if _same_save(r, newest[_hand_key(r)])]
+
+
+def _save_order(row: dict[str, Any]) -> tuple:
+    """Sorts readings oldest to newest: by the day read, then by when saved."""
+    row_id = row.get("id")
+    return (_read_day(row), str(row.get("collected_at") or ""), row_id if isinstance(row_id, int) else 0)
+
+
+def _same_save(row: dict[str, Any], newest: dict[str, Any]) -> bool:
+    """True if a reading was read the same day and saved in the same run as the newest one."""
+    return _read_day(row) == _read_day(newest) and row.get("run_id") == newest.get("run_id")
 
 
 def _hand_key(row: dict[str, Any]) -> tuple:
@@ -327,7 +346,7 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
         b.quote("Van rental, round trip", option, ("rental_total",), shared_cost=True,
                 vehicle_size=size, leg="round_trip")
         _gas(b, settings, size)
-        b.quote("Tolls", "shared", ("tolls",), shared_cost=True)
+        _tolls(b, settings, shared_cost=True)
         b.rate("Port parking", "port_parking", days, "Days", shared_cost=True)
         _meals(b, settings, option)
 
@@ -341,19 +360,50 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
         b.quote("Ride, hotel to port", option, ("ride",), leg="outbound")
         b.quote("Ride, port to rental counter", option, ("ride",), leg="return")
         _gas(b, settings, size)
-        b.quote("Tolls", "shared", ("tolls",), shared_cost=True)
+        _tolls(b, settings, shared_cost=True)
         _meals(b, settings, option)
 
     elif option == "own_vehicle":
         miles = _number(_figure(settings, "drive_miles").get("total"))
         _mileage(b, settings, "Driving", miles, irs)
-        b.quote("Tolls", "shared", ("tolls",))
+        _tolls(b, settings)
         b.rate("Port parking", "port_parking", days, "Days")
         _meals(b, settings, option)
 
     else:
         raise ValueError(f"Unknown option {option!r}.")
     return result
+
+
+def _tolls(b: _Builder, settings: Settings, shared_cost: bool = False) -> None:
+    """Tolls for the whole trip: from the trip settings if set there, else from the price history.
+
+    The settings may say a route has no tolls (value 0) as long as they give a
+    link to where that can be checked. Nothing is assumed: with no settings
+    figure and no stored row, tolls are missing and the option has no total.
+    """
+    figure = _figure(settings, "tolls")
+    if "value" not in figure:
+        b.quote("Tolls", "shared", ("tolls",), shared_cost=shared_cost)
+        return
+    value = figure.get("value")
+    link = safe_link(figure.get("source_url"))
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+            or not 0 <= value < 100_000 or not link):
+        b.result.missing.append("Tolls (the settings figure or its source is not valid)")
+        return
+    amount = float(value)
+    note = "No tolls on this route." if amount == 0 else "Tolls for the whole trip, from the trip settings."
+    if shared_cost and b.split > 1 and amount > 0:
+        amount = amount / b.split
+        note += f" Split evenly between {b.split} families."
+    read_on = ""
+    try:
+        read_on = date.fromisoformat(str(figure.get("read_on"))).isoformat()
+    except ValueError:
+        pass
+    b.result.lines.append(Line(label="Tolls", amount=round(amount, 2), vendor="Published toll listing",
+                               link=link, read_on=read_on, note=note))
 
 
 def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, rate: float | None) -> None:
