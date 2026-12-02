@@ -1,0 +1,78 @@
+name: wordpress login check
+
+# A live test that the website login saved in this repository's secrets works,
+# before any code that publishes a page is written. It signs in, reads that
+# account's own details and changes nothing on the site.
+#
+# It is started by hand only, from the Actions tab. A workflow that runs on a
+# pull request runs the pull request's own code, so a pull request could read
+# the login before anyone reviewed it. Started by hand, it runs code that is
+# already merged.
+#
+# What it prints is safe for a public log: fixed sentences only. It never
+# prints the site address, the user name, the password or anything the site
+# sent back.
+#
+# Secrets it needs:
+#   WP_SITE_URL       the site's address, starting with https://
+#   WP_USERNAME       a separate site user with the Editor role
+#   WP_APP_PASSWORD   an application password made for that user
+on:
+  workflow_dispatch:
+
+# This job does not read the code, so it is given no access at all.
+permissions: {}
+
+jobs:
+  login:
+    # Only the main branch may run with the login.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sign in and check what the account may do
+        env:
+          WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+        run: |
+          set -u
+          fail() { echo "::error title=WordPress login::$1"; exit 1; }
+
+          [ -n "${WP_SITE_URL:-}" ] || fail "The WP_SITE_URL secret is not set."
+          [ -n "${WP_USERNAME:-}" ] || fail "The WP_USERNAME secret is not set."
+          [ -n "${WP_APP_PASSWORD:-}" ] || fail "The WP_APP_PASSWORD secret is not set."
+          case "$WP_SITE_URL" in
+            https://*) ;;
+            *) fail "WP_SITE_URL must start with https:// so the password is never sent unprotected." ;;
+          esac
+
+          body="$(mktemp)"
+          # --silent keeps curl's own messages, which can include the address,
+          # out of the log. Redirects are not followed, so the password is
+          # only ever sent to the address in the secret.
+          code="$(curl --silent --max-time 30 --proto '=https' \
+            --output "$body" --write-out '%{http_code}' \
+            --user "${WP_USERNAME}:${WP_APP_PASSWORD}" \
+            "${WP_SITE_URL%/}/wp-json/wp/v2/users/me?context=edit" 2>/dev/null)" || code="000"
+
+          case "$code" in
+            200) ;;
+            000) fail "The site could not be reached." ;;
+            401) fail "The site refused the login. Check the user name and the application password." ;;
+            403) fail "The site blocked the request. A security plugin or the host may be blocking application passwords." ;;
+            404) fail "The site has no sign-in address at that location. Check WP_SITE_URL." ;;
+            3*)  fail "The site sent a redirect. Set WP_SITE_URL to the address the site redirects to, for example with or without www." ;;
+            *)   fail "The site answered with an unexpected status." ;;
+          esac
+
+          can() { jq -e --arg c "$1" '.capabilities[$c] == true' "$body" >/dev/null 2>&1; }
+
+          can edit_pages || fail "The login works, but this account cannot edit pages. Give it the Editor role."
+          can edit_others_pages || fail "The login works, but this account can only edit its own pages. Give it the Editor role."
+          can publish_pages || fail "The login works, but this account cannot publish pages. Give it the Editor role."
+          if can manage_options; then
+            echo "::warning title=WordPress login::The login works, but this account is an administrator. An Editor account is safer."
+          fi
+          echo "::notice title=WordPress login::The login works and the account can edit and publish pages. Nothing on the site was changed."
+          rm -f "$body"
