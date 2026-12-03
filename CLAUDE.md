@@ -194,6 +194,11 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   in the trip settings is never shown; a vaguer `origin_label` can be given
   instead. Dates appear only with `show_dates: true`. The built page holds
   real prices, so it is never printed in a run log or saved to the repository.
+- **The page loads nothing from elsewhere unless asked.** With
+  `web_fonts: true` in the `page` settings it loads the design's two fonts
+  from Google Fonts, through one fixed link. Left out, it uses fonts already
+  on the device. The optional top bar's links come from the settings and are
+  used only if they are plain https.
 - **The page works without script.** Both settings of the friends switch are
   built into the page and a checkbox picks one, so nothing runs in the
   visitor's browser and nothing is loaded from another site.

@@ -33,7 +33,7 @@ from typing import Any
 from fareboard import cost_model
 from fareboard.config import Settings
 from fareboard.cost_model import Line, OptionTotal
-from fareboard.page_style import STYLE
+from fareboard.page_style import FONTS_LINK, STYLE
 
 NAMES = {
     "fly": "Fly",
@@ -275,6 +275,40 @@ def _history(settings: Settings, rows: list[dict[str, Any]], results: list[Optio
 
 # ---- The page ----------------------------------------------------------------
 
+def _link(url: Any, text: Any, cls: str = "") -> str:
+    """A link, or plain text when the address is not a plain https one."""
+    safe = cost_model.safe_link(url)
+    attr = f' class="{cls}"' if cls else ""
+    if not safe:
+        return f"<span{attr}>{esc(text)}</span>"
+    return f'<a{attr} href="{esc(safe)}">{esc(text)}</a>'
+
+
+def _bar(settings: Settings) -> str:
+    """The bar across the top that ties the page to the rest of the website. Shown only if set up."""
+    page = settings.page
+    name = page.get("site_name")
+    links = [item for item in page.get("nav") or [] if cost_model.safe_link(item.get("url"))]
+    if not name and not links:
+        return ""
+    out = ['<div class="fb-bar fb-mono">']
+    if name:
+        out.append(_link(page.get("home_url"), name, "fb-site"))
+    if links:
+        out.append('<nav class="fb-nav" aria-label="Site">'
+                   + "".join(_link(item["url"], item["label"]) for item in links) + "</nav>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def _brand(settings: Settings) -> str:
+    """The page's own name, so a visitor knows what they are looking at."""
+    page = settings.page
+    tag = page.get("tagline") or "Door-to-door trip costs, updated every morning"
+    return (f'<p class="fb-brand"><span class="fb-brand-name">{esc(page.get("title") or "FareBoard")}</span>'
+            f'<span class="fb-brand-tag fb-mono">{esc(tag)}</span></p>')
+
+
 def _kicker(settings: Settings) -> str:
     """The line above the headline: only what the 'page' settings allow."""
     page = settings.page
@@ -382,7 +416,10 @@ def build_page(settings: Settings, rows: list[dict[str, Any]], today: date | Non
     """The whole page as one block of HTML. Prints nothing."""
     today = today or datetime.now(timezone.utc).date()
     switch = friends_switch_shown(settings)
-    out = ['<div class="fb" id="fareboard">', STYLE]
+    out = ['<div class="fb" id="fareboard">']
+    if settings.page.get("web_fonts") is True:
+        out.append(FONTS_LINK)
+    out += [STYLE, _bar(settings), _brand(settings)]
     if switch:
         # One checkbox, off when the page opens. The stylesheet shows the
         # family view or the friends view depending on whether it is ticked.

@@ -103,6 +103,16 @@ alerts:
 # you write one here, so you can keep it as vague as you like.
 # page:
 #   title: "Reunion travel board"
+#   tagline: "What it costs to get us all there"
+#   # Optional bar across the top, to match the rest of your website.
+#   site_name: "EXAMPLE_SITE"
+#   home_url: "https://www.example.com/"
+#   nav:
+#     - {label: "Home", url: "https://www.example.com/"}
+#     - {label: "About", url: "https://www.example.com/about"}
+#   # true loads the design's two fonts from Google Fonts. Left out, the page
+#   # loads nothing from any other site and uses fonts already on the device.
+#   web_fonts: false
 #   origin_label: "Central Ohio"      # leave out to show no starting point
 #   destination_label: "Denver"       # leave out to use 'destination' above
 #   show_dates: false                 # true shows the arrival and return dates

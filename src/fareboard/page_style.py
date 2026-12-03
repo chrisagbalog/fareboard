@@ -5,8 +5,9 @@ monospaced labels, one blue accent, white cards on a pale grey ground.
 
 Every rule starts with #fareboard so the site's own theme cannot restyle the
 page and the page cannot restyle the site. Nothing is loaded from another
-address: no font files, no images. The fonts named first are used if the
-site already has them; otherwise the next one in each list is used.
+address by this stylesheet: no font files, no images. The fonts named first
+are used if the page has them (see FONTS_LINK); otherwise the next one in
+each list is used.
 """
 
 CSS = """
@@ -15,6 +16,7 @@ CSS = """
 --sans:Archivo,"Helvetica Neue",Helvetica,Arial,sans-serif;
 --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 box-sizing:border-box;max-width:720px;margin:0 auto;padding:0;background:var(--ground);color:var(--ink);
+box-shadow:0 0 0 100vmax var(--ground);clip-path:inset(0 -100vmax);
 font-family:var(--sans);font-size:16px;line-height:1.5;text-align:left;-webkit-text-size-adjust:100%}
 #fareboard *,#fareboard *::before,#fareboard *::after{box-sizing:border-box}
 #fareboard h1,#fareboard h2,#fareboard p,#fareboard ul,#fareboard ol,#fareboard li{margin:0;padding:0;
@@ -23,6 +25,16 @@ list-style:none;font-family:inherit;color:inherit;background:none;border:0}
 #fareboard a:hover{color:var(--ink)}
 #fareboard a:focus-visible,#fareboard summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 #fareboard .fb-mono{font-family:var(--mono);font-size:11px;letter-spacing:.6px;text-transform:uppercase}
+#fareboard .fb-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 16px;
+padding:16px 20px;border-bottom:1px solid var(--rule)}
+#fareboard .fb-bar a{color:var(--ink);text-decoration:none}
+#fareboard .fb-bar a:hover{color:var(--blue)}
+#fareboard .fb-site{font-weight:600;letter-spacing:.75px}
+#fareboard .fb-nav{display:flex;flex-wrap:wrap;gap:6px 18px}
+#fareboard .fb-brand{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:22px 20px 0}
+#fareboard .fb-brand-name{background:var(--blue);color:#FFFFFF;font-weight:900;font-size:15px;letter-spacing:1.5px;
+text-transform:uppercase;padding:7px 10px 6px;line-height:1}
+#fareboard .fb-brand-tag{color:var(--mid)}
 #fareboard .fb-hero{padding:28px 20px 24px;display:flex;flex-direction:column;gap:14px}
 #fareboard .fb-kicker{color:var(--deep)}
 #fareboard .fb-headline{font-size:clamp(34px,10.5vw,54px);line-height:.95;font-weight:800;letter-spacing:-1.3px;
@@ -113,8 +125,12 @@ counter-increment:fbstep;line-height:1.5}
 font-weight:600}
 #fareboard .fb-code{padding-top:12px}
 #fareboard .fb-foot{border-top:1px solid var(--rule);padding:16px 20px;color:var(--mid);font-size:10.5px}
-@media (min-width:600px){#fareboard .fb-hero,#fareboard .fb-section,#fareboard .fb-foot{padding-left:32px;
+@media (min-width:600px){#fareboard .fb-bar,#fareboard .fb-brand,#fareboard .fb-hero,#fareboard .fb-section,#fareboard .fb-foot{padding-left:32px;
 padding-right:32px}}
 """
+
+# Only written into the page when the trip settings say 'web_fonts: true'.
+FONTS_LINK = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?'
+              'family=Archivo:wght@400;600;800;900&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">')
 
 STYLE = "<style>" + " ".join(CSS.split()) + "</style>"
