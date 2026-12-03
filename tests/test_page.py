@@ -32,11 +32,14 @@ def test_shows_the_cheapest_complete_option_and_its_total():
     out = page.build_page(settings(), full_rows(), TODAY)
     words = text_of(out)
     assert "Cheapest way there today" in words
-    best = re.search(r'fb-best-name">([^<]+)</p><p class="fb-best-total">(\$[\d,.]+)', out)
+    best = re.search(r'fb-best-name">([^<]+)\.</span></h1><p class="fb-best-total">(\$[\d,.]+)', out)
     assert best
-    totals = [float(t.replace(",", "")) for t in re.findall(r"<td>\$([\d,.]+)</td>", out)]
+    totals = [float(t.replace(",", "")) for t in re.findall(r'fb-card-total">\$([\d,.]+)<', out)]
     assert totals and float(best.group(2)[1:].replace(",", "")) == min(totals)
-    assert "for 4 travelers" in words
+    assert "Door to door, for 4" in words
+    # The cheapest card is marked, and every other one says how much more it costs.
+    assert out.count('class="fb-card fb-card-best"') == 1 and ">Cheapest<" in out
+    assert len(re.findall(r'fb-rank fb-mono">\+\$', out)) == len(totals) - 1
 
 
 def test_every_line_names_its_source_with_a_link_and_the_day_it_was_read():
@@ -44,23 +47,24 @@ def test_every_line_names_its_source_with_a_link_and_the_day_it_was_read():
     lines = re.findall(r'<li class="fb-line">(.*?)</li>', out)
     assert lines
     for line in lines:
-        assert 'class="fb-line-source"><a href="https://' in line
+        assert 'class="fb-line-source">Source: <a href="https://' in line
     assert "read Jun 10, 2027" in out
 
 
 def test_an_option_with_a_missing_price_shows_collecting_and_no_total():
     rows = [r for r in full_rows() if r["cost_item"] != "airfare"]
     out = page.build_page(settings(), rows, TODAY)
-    fly = re.search(r'<tr[^>]*><th scope="row">Fly</th><td>(.*?)</td></tr>', out).group(1)
-    assert "Collecting" in fly and "Airfare" in fly and "$" not in fly
+    fly = re.search(r'<li class="fb-card"><span class="fb-card-main"><span class="fb-card-name">Fly</span>(.*?)</li>', out).group(1)
+    assert "Collecting" in fly and "Needs: Airfare" in fly and "$" not in fly
     assert "still collecting prices, so a cheaper one may appear" in text_of(out)
 
 
 def test_with_no_prices_at_all_the_page_still_builds_and_shows_no_total():
     out = page.build_page(settings(), [], TODAY)
     assert "No option has every price yet" in out
-    assert "fb-best-total" not in out and "fb-option-total" not in out
-    assert "<td>$" not in out
+    assert 'class="fb-best-total"' not in out and 'class="fb-option-total"' not in out
+    assert 'class="fb-card-total"' not in out and 'class="fb-sum"' not in out
+    assert "Collecting" in text_of(out) and "<svg" not in out
 
 
 def test_hostile_text_from_a_vendor_cannot_become_markup():
@@ -109,14 +113,15 @@ def test_dates_are_hidden_unless_asked_for():
 
 def test_the_friends_switch_appears_only_when_a_second_group_is_set_up():
     out = page.build_page(settings(), full_rows(), TODAY)
-    assert "fb-friends" not in out and "fb-view-friends" not in out
+    assert 'id="fb-friends"' not in out and 'class="fb-view fb-view-friends"' not in out and "fb-toggle\"" not in out
     out = page.build_page(settings(friends=True), full_rows(), TODAY)
     assert out.count('id="fb-friends"') == 1
     # Off when the page opens: the box is not ticked.
     assert "checked>" not in out and 'checked="' not in out
     family, friends = out.split('<div class="fb-view fb-view-friends">')
     assert "minivan" in family
-    assert "minivan" not in friends.split('<section class="fb-notes">')[0]
+    assert "minivan" not in friends.split('<section class="fb-section fb-notes">')[0]
+    assert out.count('<label for="fb-friends"') == 2
     assert "split evenly between two families" in friends.lower()
 
 
@@ -141,7 +146,7 @@ def test_change_wording():
     assert "Down $100.00 since yesterday" in page._change_text(-100, "yesterday")
     assert "Up $5.50 since last week" in page._change_text(5.5, "last week")
     assert "No change" in page._change_text(0, "yesterday")
-    assert page._change_text(None, "yesterday") == ""
+    assert "Since yesterday: collecting" in page._change_text(None, "yesterday")
 
 
 def test_notes_from_the_settings_are_shown_as_text():
@@ -167,3 +172,58 @@ def test_building_the_page_prints_nothing(capsys):
     page.build_page(settings(friends=True), full_rows(), TODAY)
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err == ""
+
+
+def spread(rows, first, days):
+    """The same made-up rows saved again on each of several days, with the airfare moving."""
+    out = []
+    for n in range(days):
+        day = (first + page.timedelta(days=n)).isoformat()
+        for r in rows:
+            d = dict(r["details"])
+            if d.get("read_by") == "person":
+                d["read_on"] = day
+            price = r["price"] + (10 * n if r["cost_item"] == "airfare" else 0)
+            out.append({**r, "price": price, "collected_at": f"{day}T12:00:00+00:00", "details": d,
+                        "run_id": f"made-up-{n}"})
+    return out
+
+
+def test_no_trend_line_is_drawn_before_there_are_enough_days():
+    rows = spread(full_rows(), date(2027, 6, 12), 4)
+    out = page.build_page(settings(), rows, TODAY)
+    assert "<svg" not in out
+    assert "Collecting since Jun 12, 2027" in out
+
+
+def test_trend_lines_use_only_real_daily_totals():
+    first = date(2027, 6, 6)
+    rows = spread(full_rows(), first, 10)
+    s = settings()
+    series = page.daily_totals(s, rows, False, TODAY)
+    fly = series[("fly", None)]
+    assert [d for d, _ in fly] == [first + page.timedelta(days=n) for n in range(10)]
+    assert [t for _, t in fly] == [2100 + 10 * n for n in range(10)]
+    out = page.build_page(s, rows, TODAY)
+    assert out.count("<svg") >= 1 and "10 days · low $2,100.00 · high $2,190.00 · now $2,190.00" in out
+    assert 'aria-label="Total from $2,100.00 on Jun 6, 2027 to $2,190.00 on Jun 15, 2027"' in out
+    # An option that never had a total gets no line.
+    assert ("rental_van_round_trip", "15_passenger") not in series
+
+
+def test_a_sparkline_stays_inside_its_box_even_when_the_total_never_moves():
+    flat = [(date(2027, 6, n), 500.0) for n in range(1, 9)]
+    svg = page.sparkline(flat)
+    ys = {float(pair.split(",")[1]) for pair in re.search(r'points="([^"]+)"', svg).group(1).split()}
+    assert ys == {18.0}
+    moving = page.sparkline([(date(2027, 6, n), 100.0 * n) for n in range(1, 9)])
+    for pair in re.search(r'points="([^"]+)"', moving).group(1).split():
+        x, y = map(float, pair.split(","))
+        assert 0 <= x <= 120 and 0 <= y <= 36
+
+
+def test_the_stylesheet_is_scoped_to_the_page_and_loads_nothing():
+    from fareboard.page_style import CSS
+    for rule in re.findall(r"(?:^|})\s*([^{}@]+)\{", CSS):
+        assert all(part.strip().startswith(("#fareboard", "#fb-friends")) for part in rule.split(",")), rule
+    assert "url(" not in CSS and "@import" not in CSS and "<" not in CSS and "expression(" not in CSS

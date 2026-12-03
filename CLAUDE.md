@@ -102,6 +102,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `src/fareboard/add_price.py` | Saves prices a person read by hand (train, rentals) |
 | `src/fareboard/cost_model.py` | Adds stored prices up into one total per option and van size |
 | `src/fareboard/page.py` | Builds the page as one block of HTML from the totals; prints nothing |
+| `src/fareboard/page_style.py` | The page's stylesheet; every rule is scoped to the page and nothing is loaded from elsewhere |
 | `src/fareboard/compare.py` | Prints the totals for the real trip; private, refuses to run in Actions |
 | `src/fareboard/check_sources.py` | Live check of the feeds and the database |
 | `db/schema.sql` | The price history and run notes tables, and their access rules |
@@ -193,6 +194,9 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 - **The page works without script.** Both settings of the friends switch are
   built into the page and a checkbox picks one, so nothing runs in the
   visitor's browser and nothing is loaded from another site.
+- **A trend line needs 7 days of real totals.** Each day's total is worked
+  out from only the rows that existed that day. With fewer days the page
+  says "collecting since" and draws nothing.
 - **Standard library first.** The collectors use Python's built-in HTTP tools
   to keep dependencies few. Add a package only when it clearly earns its place.
 
