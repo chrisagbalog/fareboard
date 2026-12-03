@@ -251,6 +251,12 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   it beat, how much less it is than the next one, and its largest cost. It
   also says price is the only thing compared, because there are no figures
   for travel time or comfort and none may be implied.
+- **The record is history, never a forecast.** Below the reason, the page
+  says what the stored totals show for the cheapest option: how long it has
+  been tracked, its lowest and highest total with their days, and on how many
+  days it was the cheapest. Under 7 days it says the record is too short to
+  call a trend. It never says what a price will do next; that belongs to the
+  buy-or-wait call in Phase 4.
 - **A trend line needs 7 days of real totals.** Each day's total is worked
   out from only the rows that existed that day. With fewer days the page
   says "collecting since" and draws nothing.

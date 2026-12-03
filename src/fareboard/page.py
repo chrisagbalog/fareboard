@@ -274,6 +274,45 @@ def daily_totals(settings: Settings, rows: list[dict[str, Any]], friends: bool,
     return series
 
 
+def _record(best: OptionTotal, series: dict[tuple, list[tuple[date, float]]]) -> str:
+    """What the stored history says about the cheapest option, with no forecast.
+
+    Every figure is a real daily total. Before there are enough days it says
+    how short the record is instead of naming a trend, and it never says what
+    a price will do next.
+    """
+    points = series.get(_key(best), [])
+    if not points:
+        return ""
+    days = len(points)
+    since = day_text(points[0][0])
+    low_day, low = min(points, key=lambda p: (p[1], p[0]))
+    high_day, high = max(points, key=lambda p: (p[1], -p[0].toordinal()))
+    now = points[-1][1]
+    # On how many of those days was it the cheapest option that had a total?
+    led = 0
+    for day, total in points:
+        rivals = [t for pts in series.values() for d, t in pts if d == day]
+        led += total <= min(rivals)
+    text = f"tracked for {days} {'day' if days == 1 else 'days'}, since {since}. "
+    if low == high:
+        text += f"Its total has been {money(low)} on every one of them. "
+    else:
+        text += (f"Its total has ranged from {money(low)} on {day_text(low_day)} "
+                 f"to {money(high)} on {day_text(high_day)}. ")
+    if days >= MIN_TREND_DAYS:
+        moved = round(now - points[0][1], 2)
+        if moved == 0:
+            text += "Today it is the same as on the first day. "
+        else:
+            text += f"Today it is {money(abs(moved))} {'higher' if moved > 0 else 'lower'} than on the first day. "
+        text += f"It was the cheapest complete option on {led} of those {days} days."
+    else:
+        text += (f"It was the cheapest complete option on {led} of them. That is too short a record "
+                 f"to call a trend; one is named here after {MIN_TREND_DAYS} days.")
+    return f'<p class="fb-why"><strong>The record so far:</strong> {esc(text)}</p>'
+
+
 def sparkline(points: list[tuple[date, float]]) -> str:
     """A small line of an option's total over time, drawn from real daily totals only."""
     width, height, pad = 120, 36, 4
@@ -391,7 +430,8 @@ def _view(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: 
                    '<ul class="fb-changes fb-mono">'
                    + _change_text(change_since(settings, rows, best, friends, today, 1), "yesterday")
                    + _change_text(change_since(settings, rows, best, friends, today, 7), "last week")
-                   + "</ul>" + _why(best, results))
+                   + "</ul>" + _why(best, results)
+                   + _record(best, daily_totals(settings, rows, friends, today)))
         waiting = sum(1 for r in results if r.total is None)
         if waiting:
             out.append(f'<p class="fb-caveat"><strong>{waiting} of {len(results)} options '

@@ -230,6 +230,29 @@ def test_trend_lines_use_only_real_daily_totals():
     assert ("rental_van_round_trip", "15_passenger") not in series
 
 
+def test_a_short_record_is_stated_but_not_called_a_trend():
+    rows = spread(full_rows(), date(2027, 6, 12), 4)
+    record = text_of(re.search(r'The record so far:</strong>(.*?)</p>', page.build_page(settings(), rows, TODAY)).group(1))
+    assert "tracked for 4 days, since Jun 12, 2027" in record
+    assert "too short a record to call a trend; one is named here after 7 days" in record
+    assert "than on the first day" not in record
+
+
+def test_a_long_record_gives_the_real_range_and_never_a_forecast():
+    first = date(2027, 6, 6)
+    s = settings()
+    for name in s.options:
+        s.options[name]["enabled"] = name == "fly"
+    out = page.build_page(s, spread(full_rows(), first, 10), TODAY)
+    record = text_of(re.search(r'The record so far:</strong>(.*?)</p>', out).group(1))
+    assert "tracked for 10 days, since Jun 6, 2027" in record
+    assert "ranged from $2,100.00 on Jun 6, 2027 to $2,190.00 on Jun 15, 2027" in record
+    assert "Today it is $90.00 higher than on the first day" in record
+    assert "cheapest complete option on 10 of those 10 days" in record
+    for word in ("will", "likely", "expect", "should", "predict"):
+        assert word not in record.lower().split()
+
+
 def test_a_sparkline_stays_inside_its_box_even_when_the_total_never_moves():
     flat = [(date(2027, 6, n), 500.0) for n in range(1, 9)]
     svg = page.sparkline(flat)
