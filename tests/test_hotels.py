@@ -230,3 +230,22 @@ def test_unsafe_hotel_links_are_not_kept(link):
 def test_only_a_google_travel_page_is_accepted_as_the_search_link():
     payload = {**SAMPLE, "search_metadata": {"id": "x", "google_hotels_url": "https://www.google.com/url?q=https://evil.example"}}
     assert hotels.parse_response(payload, IN, OUT, 2).quotes == ()
+
+
+@pytest.mark.parametrize("link, kept", [
+    ("https://www.google.com/travel/x\\y", "https://www.google.com/travel/hotels"),
+    ("https://www.google.com/travel/search?q=o'made-up", "https://www.google.com/travel/hotels"),
+    ("https://www.google.com/travel/a@b", "https://www.google.com/travel/hotels"),
+    ("https://www.google.com/travel/a/../b", "https://www.google.com/travel/hotels"),
+    ("https://www.google.com.evil.example/travel/", None),      # not the source's site: no price is kept
+    ("https://www.google.com/travel/<x>", None),
+])
+def test_an_odd_search_link_keeps_the_price_with_the_front_page_link(link, kept):
+    import copy
+    payload = copy.deepcopy(SAMPLE)
+    payload["search_metadata"]["google_hotels_url"] = link
+    try:
+        links = {q.source_url for q in hotels.parse_response(payload, IN, OUT, adults=2, children=2).quotes}
+    except AttributeError:
+        links = {q.source_url for q in hotels.parse_response(payload, IN, OUT, adults=2, children=2)}
+    assert links == ({kept} if kept else set())
