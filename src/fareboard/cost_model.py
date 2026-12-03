@@ -338,7 +338,7 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
         b.quote("Hotel night", "fly", ("hotel_stay",), check_in=hotel_check_in(settings, option),
                 note="Hotel prices are collected once and shared by every option that stays that night.")
         local = _number(_figure(settings, "auto_train_drive_miles").get("value"))
-        _mileage(b, settings, "Local driving", local, irs)
+        _mileage(b, settings, "Local driving (gas and wear)", local, irs)
         b.rate("Port parking", "port_parking", days, "Days")
         _meals(b, settings, option)
 
@@ -365,7 +365,7 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
 
     elif option == "own_vehicle":
         miles = _number(_figure(settings, "drive_miles").get("total"))
-        _mileage(b, settings, "Driving", miles, irs)
+        _mileage(b, settings, "Driving (gas and wear)", miles, irs)
         _tolls(b, settings)
         b.rate("Port parking", "port_parking", days, "Days")
         _meals(b, settings, option)
