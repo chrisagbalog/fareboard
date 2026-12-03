@@ -76,6 +76,10 @@ assumptions:
   # is left out, and its gas shows as missing.
   # van_mpg:
   #   minivan: {value: 22, source_url: "https://www.example.com/minivan-specs"}
+  # Optional. Your own vehicle's published fuel economy. With it, the page adds
+  # a note beside the per-mile figure saying what gas alone would cost. It
+  # never changes a total.
+  # own_vehicle_mpg: {value: 24, source_url: "https://www.example.com/my-car-rating"}
   # Optional. Tolls for the whole trip, there and back, with where that can be
   # checked. Use 0 for a route with no tolls. Leave this out to use a tolls
   # figure saved in the price history instead.
