@@ -167,17 +167,24 @@ def read_trip(trip_label: str) -> list[dict[str, Any]]:
     # can be lower than what is asked for. So the history is read in pages
     # until a page comes back empty. Stopping at the first short page would
     # quietly lose the newest prices once the history outgrew the cap.
+    # Each page asks for rows after the last one already read, by row number.
+    # That way a row saved while reading is never skipped or read twice.
     rows: list[dict[str, Any]] = []
+    last_id = 0
     for _ in range(MAX_PAGES):
         query = "?" + urllib.parse.urlencode({
-            "details->>trip": f"eq.{trip_label}", "select": "*", "order": "id.asc",
-            "limit": str(PAGE_ROWS), "offset": str(len(rows)),
+            "details->>trip": f"eq.{trip_label}", "id": f"gt.{last_id}", "select": "*", "order": "id.asc",
+            "limit": str(PAGE_ROWS),
         })
         page = _request("GET", query)
         if not isinstance(page, list) or not all(isinstance(row, dict) for row in page):
             raise StorageError("The database's answer was not a list of rows.")
         if not page:
             return rows
+        ids = [row.get("id") for row in page]
+        if not all(isinstance(i, int) and not isinstance(i, bool) for i in ids) or ids != sorted(ids) or ids[0] <= last_id:
+            raise StorageError("The database's answer was out of order.")
+        last_id = ids[-1]
         rows.extend(page)
     # Never hand back part of the history as if it were all of it.
     raise StorageError("The price history is too long to read in one run.")

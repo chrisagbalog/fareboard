@@ -120,3 +120,23 @@ def test_old_seats_setting_is_explained(raw):
 def test_disabled_rental_may_skip_sizes(raw):
     raw["options"]["rental_van_one_way"] = {"enabled": False}
     parse_settings(raw)
+
+
+@pytest.mark.parametrize("extra", [None, "4", 0, -3, True, 2.5])
+def test_a_shared_van_needs_the_second_groups_size(extra):
+    raw = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    raw["shared_van"] = {"enabled": True} if extra is None else {"enabled": True, "extra_travelers": extra}
+    with pytest.raises(ConfigError, match="extra_travelers"):
+        parse_settings(raw)
+
+
+@pytest.mark.parametrize("slug, ok", [("trip-costs", True), ("abc", True), ("a--b", False), ("abc-", False),
+                                       ("-abc", False), ("ab", False), ("Trip", False), ("a" * 61, False)])
+def test_the_page_address_ending_must_be_one_wordpress_will_not_rewrite(slug, ok):
+    raw = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    raw["page"] = {"slug": slug}
+    if ok:
+        assert parse_settings(raw).page["slug"] == slug
+    else:
+        with pytest.raises(ConfigError):
+            parse_settings(raw)

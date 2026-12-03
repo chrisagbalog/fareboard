@@ -284,9 +284,9 @@ def test_the_whole_history_is_read_even_when_the_database_caps_each_answer(monke
     asked = []
 
     def capped(method, query, body=None, timeout=30, table=storage.TABLE):
-        offset = int(query.split("offset=")[1].split("&")[0])
-        asked.append(offset)
-        return stored[offset:offset + 300]          # a cap lower than the 500 asked for
+        after = int(query.split("id=gt.")[1].split("&")[0])
+        asked.append(after)
+        return [r for r in stored if r["id"] > after][:300]   # a cap lower than the 500 asked for
 
     monkeypatch.setattr(storage, "_request", capped)
     rows = storage.read_trip("Made-up trip")
@@ -296,7 +296,8 @@ def test_the_whole_history_is_read_even_when_the_database_caps_each_answer(monke
 
 def test_a_history_too_long_to_read_fails_instead_of_returning_part(monkeypatch):
     monkeypatch.setattr(storage, "MAX_PAGES", 3)
-    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": 1}] * 10)
+    counter = iter(range(1, 10_000))
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": next(counter)} for _ in range(10)])
     with pytest.raises(storage.StorageError, match="too long"):
         storage.read_trip("Made-up trip")
 
@@ -311,3 +312,13 @@ def test_an_answer_that_is_not_a_list_of_rows_is_refused(monkeypatch):
 def test_square_brackets_are_refused_in_stored_text(name):
     with pytest.raises(storage.StorageError):
         storage.check_row({**GOOD, name: "Example [gallery ids=1]"})
+
+
+def test_an_answer_out_of_order_or_repeating_rows_is_refused(monkeypatch):
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": 5}, {"id": 4}])
+    with pytest.raises(storage.StorageError, match="out of order"):
+        storage.read_trip("Made-up trip")
+    answers = iter([[{"id": 1}, {"id": 2}], [{"id": 2}, {"id": 3}], []])
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: next(answers))
+    with pytest.raises(storage.StorageError, match="out of order"):
+        storage.read_trip("Made-up trip")

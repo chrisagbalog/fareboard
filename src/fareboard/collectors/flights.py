@@ -140,6 +140,10 @@ def parse_response(
     # could break out of a link when it is shown on a web page.
     if not source_url.startswith("https://www.google.com/travel/") or any(c in source_url for c in '"<> '):
         source_url = ""
+    elif any(c in source_url for c in "@\\") or ".." in source_url or not source_url.isascii():
+        # The price is real, but this link would be refused when shown. Keep
+        # the price and point at the source's front page instead.
+        source_url = "https://www.google.com/travel/flights"
     search_id = _clean_text(meta.get("id"), 64)
     collected_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 

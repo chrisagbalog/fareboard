@@ -136,8 +136,13 @@ def _details(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _read_day(row: dict[str, Any]) -> date | None:
-    """The day a person read the price, or the day the feed was read."""
-    for value in (_details(row).get("read_on"), row.get("collected_at")):
+    """The day a person read the price, or the day the feed was read.
+
+    Only a hand-read row may say which day it was read. A feed row is dated
+    by when it was saved, so a row cannot claim to be newer than it is.
+    """
+    by_hand = _details(row).get("read_by") == "person"
+    for value in ((_details(row).get("read_on"), row.get("collected_at")) if by_hand else (row.get("collected_at"),)):
         if value:
             try:
                 return datetime.fromisoformat(str(value).replace("Z", "+00:00")).date()
@@ -154,9 +159,13 @@ def usable_rows(rows: list[dict[str, Any]], trip_label: str) -> list[dict[str, A
         if trip == TEST_TRIP or trip != trip_label:
             continue
         price = row.get("price")
+        # A price must already be a number. Text or a yes/no value is dropped,
+        # never turned into a number.
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            continue
         try:
             price = float(price)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if not math.isfinite(price) or price <= 0 or _read_day(row) is None:
             continue
@@ -216,8 +225,16 @@ def _latest(rows: list[dict[str, Any]], today: date | None = None) -> list[dict[
     # A figure can be taken back by saving it again marked as withdrawn. Rows
     # are never changed or removed, so this is the only way to stop a wrong
     # figure from counting.
+    # A withdrawn row is never a price itself. When the newest save of a
+    # figure is a withdrawal, nothing counts for that figure: not that row,
+    # and not anything saved before it or with it.
     return kept + [r for r in hand if _same_save(r, newest[_hand_key(r)])
-                   and _details(newest[_hand_key(r)]).get("withdrawn") is not True]
+                   and not _withdrawn(r) and not _withdrawn(newest[_hand_key(r)])]
+
+
+def _withdrawn(row: dict[str, Any]) -> bool:
+    """True if a row takes a figure back. Any mark other than a plain 'false' counts."""
+    return _details(row).get("withdrawn") not in (None, False)
 
 
 def _save_order(row: dict[str, Any]) -> tuple:
@@ -260,12 +277,15 @@ def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], to
     'want' may be a tuple of units that are acceptable.
     """
     units = want.pop("unit", None)
-    matched = [r for r in rows if _matches(r, option, items, **want)]
+    # First work out which rows are current, from every row for this figure.
+    # Only then apply the unit, party and link checks. Done the other way
+    # round, a newer save that fails a check would be thrown away before it
+    # could replace or withdraw the older one, and the old figure would live on.
+    candidates = _latest([r for r in rows if _matches(r, option, items, **want)], today)
     if units is not None:
-        matched = [r for r in matched if _details(r).get("unit") in units]
+        candidates = [r for r in candidates if _details(r).get("unit") in units]
     if travelers is not None:
-        matched = [r for r in matched if r.get("travelers") == travelers]
-    candidates = _latest(matched, today)
+        candidates = [r for r in candidates if r.get("travelers") == travelers]
     candidates = [r for r in candidates if safe_link(r.get("source_url"))]
     if not candidates:
         return None
@@ -285,7 +305,8 @@ def _line(row: dict[str, Any], label: str, today: date, amount: float | None = N
     day = _read_day(row)
     # A published figure (gas, meals, parking) links to its page in full. A
     # price for this trip links only to the vendor's site: see site_link().
-    published = row.get("trip_option") == "shared"
+    # A stored toll figure is for one route, so its link is treated as the trip's own.
+    published = row.get("trip_option") == "shared" and row.get("cost_item") != "tolls"
     return Line(
         label=label,
         amount=round(row["price"] if amount is None else amount, 2),
@@ -417,8 +438,13 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
     b = _Builder(result, rows, today, split=2 if shared_van else 1, travelers=t)
     if size is not None:
         # A vehicle too small for the group is never offered as an answer.
-        extra = settings.shared_van.get("extra_travelers") if shared_van else 0
-        extra = extra if isinstance(extra, int) and not isinstance(extra, bool) and extra > 0 else 0
+        extra = 0
+        if shared_van:
+            extra = settings.shared_van.get("extra_travelers")
+            if isinstance(extra, bool) or not isinstance(extra, int) or extra < 1:
+                # Without the second group's size there is no knowing whether everyone fits.
+                result.missing.append("Seats (the second group's size is not set)")
+                return result
         seats = SEATS.get(size, 0)
         if t + extra > seats:
             result.missing.append(f"Seats (this size carries {seats}; the group is {t + extra})")

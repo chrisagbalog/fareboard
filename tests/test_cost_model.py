@@ -28,6 +28,9 @@ def settings_with(**extra):
                       "rental_van_one_way": 3, "own_vehicle": 3},
     })
     raw["assumptions"].update(extra)
+    # The second group's size is known, so the friends split can be worked out
+    # when a test asks for it. The switch itself stays off, as in the example.
+    raw["shared_van"] = {"enabled": False, "extra_travelers": 4}
     return parse_settings(raw)
 
 
@@ -401,3 +404,77 @@ def test_the_second_family_counts_toward_the_seats():
     twelve = find(cost_model.build_all(s, rows, friends=True, today=TODAY), "rental_van_round_trip", "12_passenger")
     assert twelve.total is None and "the group is 14" in twelve.missing[0]
     assert find(cost_model.build_all(s, rows, friends=False, today=TODAY), "rental_van_round_trip", "12_passenger").complete
+
+
+# ---- Re-test findings ----
+
+def _bags(*extra):
+    rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"] + list(extra)
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    return [line.amount for line in r.lines if line.label == "Checked bags"], r.missing
+
+
+def test_a_withdrawn_row_is_never_itself_counted():
+    gone = dict(row("fly", "bag_fees", 5, withdrawn=True), run_id="hand-a")
+    right = dict(row("fly", "bag_fees", 140), run_id="hand-a")
+    assert _bags(gone, right)[0] == [140]          # withdraw the wrong one, then give the right one
+    first = dict(row("fly", "bag_fees", 140), run_id="hand-b")
+    last = dict(row("fly", "bag_fees", 5, withdrawn=True), run_id="hand-b")
+    amounts, missing = _bags(first, last)          # the withdrawal is the newest: nothing counts
+    assert amounts == [] and "Checked bags" in missing
+
+
+@pytest.mark.parametrize("mark", [True, "true", 1, "yes"])
+def test_any_withdrawn_mark_takes_the_figure_back(mark):
+    old = dict(row("fly", "bag_fees", 140), run_id="hand-a", collected_at="2027-06-10T09:00:00+00:00")
+    back = dict(row("fly", "bag_fees", 140, withdrawn=mark), run_id="hand-b", collected_at="2027-06-10T10:00:00+00:00")
+    amounts, missing = _bags(old, back)
+    assert amounts == [] and "Checked bags" in missing
+
+
+def test_a_newer_save_replaces_the_old_one_even_if_it_then_fails_a_check():
+    old = dict(row("fly", "bag_fees", 140), run_id="hand-a", collected_at="2027-06-10T09:00:00+00:00")
+    for newer in (row("fly", "bag_fees", 150, travelers=2), row("fly", "bag_fees", 150, unit="per_day"),
+                  row("fly", "bag_fees", 150, url="https://ok.example.com@evil.example/")):
+        newer = dict(newer, run_id="hand-b", collected_at="2027-06-10T10:00:00+00:00")
+        amounts, missing = _bags(old, newer)
+        assert amounts == [], newer                 # the old 140 does not live on
+        assert any(m.startswith("Checked bags") for m in missing)
+
+
+def test_a_withdrawal_works_whatever_unit_or_party_it_is_saved_with():
+    rows = [r for r in full_rows()]
+    back = dict(row("shared", "gas_price", 3.0, vendor="Example Energy Office", region="midwest", unit="total",
+                    withdrawn=True, travelers=1), run_id="hand-z", collected_at="2027-06-11T10:00:00+00:00")
+    r = find(cost_model.build_all(settings_with(), rows + [back], today=TODAY), "rental_van_round_trip", "minivan")
+    assert not r.complete and "Gas, midwest" in r.missing
+
+
+def test_a_feed_row_cannot_claim_a_later_day_than_it_was_saved():
+    rows = [r for r in full_rows() if r["cost_item"] != "airfare"]
+    liar = row("fly", "airfare", 1, vendor="Example Air", read_by="feed")
+    liar["details"]["read_on"] = "2031-01-01"
+    real = dict(row("fly", "airfare", 1300, vendor="Example Air", read_by="feed"), collected_at="2027-06-14T12:00:00+00:00")
+    r = find(cost_model.build_all(settings_with(), rows + [liar, real], today=TODAY), "fly")
+    assert next(line for line in r.lines if line.label == "Airfare").amount == 1300
+
+
+@pytest.mark.parametrize("price", [True, "1_000", "140", 10**400, None, float("inf")])
+def test_a_price_that_is_not_a_plain_number_is_dropped(price):
+    bad = dict(row("fly", "bag_fees", 140), price=price, run_id="hand-b", collected_at="2027-06-11T10:00:00+00:00")
+    good = dict(row("fly", "bag_fees", 140), run_id="hand-a")
+    assert _bags(good, bad)[0] == [140]
+
+
+def test_a_stored_toll_link_shows_only_the_site():
+    rows = [r for r in full_rows() if r["cost_item"] != "tolls"]
+    rows.append(row("shared", "tolls", 45, url="https://tolls.example.com/calc?from=MADEUPSTART&to=MADEUPEND"))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "own_vehicle")
+    assert next(line for line in r.lines if line.label == "Tolls").link == "https://tolls.example.com/"
+
+
+def test_the_friends_split_needs_the_second_groups_size():
+    s = settings_with()
+    s.shared_van.clear(); s.shared_van.update({"enabled": True})      # as if a check had been skipped
+    r = find(cost_model.build_all(s, full_rows(), friends=True, today=TODAY), "rental_van_round_trip", "12_passenger")
+    assert r.total is None and r.missing == ["Seats (the second group's size is not set)"]

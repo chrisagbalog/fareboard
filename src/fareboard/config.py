@@ -108,7 +108,7 @@ PAGE_TEXT_LIMIT = 80
 PAGE_NOTE_LIMIT = 400
 PAGE_NOTES_MAX = 8
 # The ending of the page's address on the website, such as "trip-costs".
-PAGE_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{2,59}")
+PAGE_SLUG = re.compile(r"(?=.{3,60}$)[a-z0-9]+(-[a-z0-9]+)*")
 
 
 def _has_markup(text: str) -> bool:
@@ -131,7 +131,7 @@ def _check_page(page: Any) -> dict[str, Any]:
     slug = page.get("slug")
     if slug is not None and (not isinstance(slug, str) or not PAGE_SLUG.fullmatch(slug)):
         raise ConfigError(
-            "'page.slug' must be 3 to 60 lower-case letters, digits or hyphens, starting with a letter or digit."
+            "'page.slug' must be 3 to 60 lower-case letters and digits, with single hyphens only between them."
         )
     for key in ("show_dates", "web_fonts"):
         if key in page and not isinstance(page[key], bool):
@@ -210,6 +210,10 @@ def parse_settings(raw: Any) -> Settings:
     for name, section in (("assumptions", assumptions), ("shared_van", shared_van), ("alerts", alerts)):
         if not isinstance(section, dict):
             raise ConfigError(f"'{name}' must be a set of named values.")
+    if shared_van.get("enabled") is True:
+        extra = shared_van.get("extra_travelers")
+        if isinstance(extra, bool) or not isinstance(extra, int) or extra < 1:
+            raise ConfigError("'shared_van.extra_travelers' must be a whole number of 1 or more when shared_van is enabled.")
     rate = assumptions.get("own_vehicle_rate_per_mile")
     if options.get("own_vehicle", {}).get("enabled") and (
         not isinstance(rate, (int, float)) or isinstance(rate, bool) or rate <= 0

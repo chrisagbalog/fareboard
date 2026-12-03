@@ -154,6 +154,10 @@ def parse_response(
     meta = payload.get("search_metadata")
     meta = meta if isinstance(meta, dict) else {}
     source_url = _https(meta.get("google_hotels_url"), "https://www.google.com/travel/")
+    if source_url and (any(c in source_url for c in "@\\") or ".." in source_url or not source_url.isascii()):
+        # The price is real, but this link would be refused when shown. Keep
+        # the price and point at the source's front page instead.
+        source_url = "https://www.google.com/travel/hotels"
     search_id = flights._clean_text(meta.get("id"), 64)
     collected_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 

@@ -172,14 +172,21 @@ def send(site: Any, slug: str, title: str, markup: str) -> str:
         if not isinstance(answer, dict) or answer.get("slug") != slug:
             # Something else on the site already holds this ending. Left alone,
             # every later run would create one more stray draft.
-            tidied = "the stray draft could not be moved to the trash"
+            tidied = "the stray draft was left in place and needs removing by hand"
             new_id = answer.get("id") if isinstance(answer, dict) else None
-            if isinstance(new_id, int) and not isinstance(new_id, bool) and new_id > 0:
+            # The id comes from the site's own answer, so it is only acted on
+            # when the answer is plainly the page just made: a draft page
+            # holding exactly the content that was sent. Anything else is left
+            # alone, so a confused or hostile answer cannot get another page trashed.
+            ours = (isinstance(answer, dict) and answer.get("status") == "draft"
+                    and answer.get("type") in (None, "page") and _kept(answer, content)
+                    and isinstance(new_id, int) and not isinstance(new_id, bool) and 0 < new_id < 2**31)
+            if ours:
                 try:
                     site.move_to_trash(new_id)
                     tidied = "the stray draft was moved to the trash"
                 except PublishError:
-                    pass
+                    tidied = "the stray draft could not be moved to the trash"
             raise PublishError("the site gave the new page a different address ending, so something else "
                                f"on the site already uses it; {tidied}")
         if answer.get("status") != "draft":

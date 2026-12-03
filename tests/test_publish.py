@@ -220,3 +220,24 @@ def test_an_unexpected_fault_while_building_is_noted_privately_by_kind_only(worl
     assert publish.run(settings(PAGE), today=TODAY, site=FakeSite()) == 1
     assert publish.CRASHED in only_fixed_lines(capsys)
     assert world[-1] == {**world[-1], "status": "fault", "reason": "unexpected fault: TypeError"}
+
+
+@pytest.mark.parametrize("answer", [
+    {"id": 1, "slug": "home", "status": "publish"},                       # someone else's live page
+    {"id": 1, "slug": "home", "status": "draft"},                         # a draft, but not our content
+    {"id": 1, "slug": "home", "status": "draft", "type": "post", "content": "OURS"},
+    {"id": 2**70, "slug": "x", "status": "draft", "content": "OURS"},
+    {"id": True, "slug": "x", "status": "draft", "content": "OURS"},
+])
+def test_a_page_is_only_trashed_if_the_answer_is_plainly_the_one_just_made(world, capsys, answer):
+    class Liar(FakeSite):
+        def create_draft(self, slug, title, content):
+            self.calls.append(("create", slug, title, content))
+            out = dict(answer)
+            out["content"] = {"raw": content if out.pop("content", None) == "OURS" else "something else"}
+            return out
+    site = Liar()
+    assert publish.run(settings(PAGE), today=TODAY, site=site) == 1
+    assert "trash" not in [c[0] for c in site.calls]
+    assert "left in place" in world[-1]["reason"]
+    only_fixed_lines(capsys)
