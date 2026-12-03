@@ -113,6 +113,9 @@ alerts:
 #   # true loads the design's two fonts from Google Fonts. Left out, the page
 #   # loads nothing from any other site and uses fonts already on the device.
 #   web_fonts: false
+#   # Optional. If your website's theme prints the page title above the page,
+#   # name the theme here and the page hides that second title. Known: divi.
+#   theme: "divi"
 #   origin_label: "Central Ohio"      # leave out to show no starting point
 #   destination_label: "Denver"       # leave out to use 'destination' above
 #   show_dates: false                 # true shows the arrival and return dates

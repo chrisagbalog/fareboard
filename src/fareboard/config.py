@@ -102,6 +102,8 @@ def _check_vehicle_sizes(name: str, opt: dict[str, Any]) -> None:
 
 PAGE_TEXT_KEYS = ("title", "tagline", "site_name", "home_url", "origin_label", "destination_label", "code_url")
 PAGE_NAV_MAX = 6
+# Website themes the page knows how to sit inside without the theme's own title showing twice.
+PAGE_THEMES = ("divi",)
 PAGE_TEXT_LIMIT = 80
 PAGE_NOTE_LIMIT = 400
 PAGE_NOTES_MAX = 8
@@ -126,6 +128,8 @@ def _check_page(page: Any) -> dict[str, Any]:
     for key in ("show_dates", "web_fonts"):
         if key in page and not isinstance(page[key], bool):
             raise ConfigError(f"'page.{key}' must be true or false.")
+    if page.get("theme") not in (None,) + PAGE_THEMES:
+        raise ConfigError(f"'page.theme' must be one of: {', '.join(PAGE_THEMES)}. Leave it out for any other theme.")
     nav = page.get("nav", [])
     if (not isinstance(nav, list) or len(nav) > PAGE_NAV_MAX
             or not all(isinstance(item, dict) and set(item) == {"label", "url"}

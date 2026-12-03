@@ -273,3 +273,17 @@ def test_fonts_are_loaded_from_elsewhere_only_when_asked():
 def test_a_bad_top_bar_setting_is_refused(bad):
     with pytest.raises(ConfigError):
         settings(bad)
+
+
+def test_theme_rules_are_added_only_for_a_named_theme():
+    plain = page.build_page(settings(), [], TODAY)
+    assert plain.count("<style>") == 1 and "#main-content" not in plain
+    out = page.build_page(settings({"theme": "divi"}), [], TODAY)
+    assert out.count("<style>") == 2 and ".entry-title:not(#fareboard *){display:none}" in out
+    with pytest.raises(ConfigError):
+        settings({"theme": "body{display:none}"})
+
+
+def test_the_mileage_line_says_it_covers_gas():
+    out = page.build_page(settings(), full_rows(), TODAY)
+    assert "Driving (gas and wear)" in out and "so no gas is added" in out

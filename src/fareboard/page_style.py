@@ -133,4 +133,15 @@ padding-right:32px}}
 FONTS_LINK = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?'
               'family=Archivo:wght@400;600;800;900&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">')
 
+# Rules for a named website theme, written into the page only when the trip
+# settings name that theme. They reach outside the page's own box on purpose:
+# they hide the title the theme prints above the page and close the gap the
+# theme leaves there. They sit in this page's content, so no other page on
+# the site is affected.
+THEME_CSS = {
+    "divi": ("#main-content .entry-title:not(#fareboard *){display:none}"
+             "#main-content .container{padding-top:0!important}"
+             "#main-content .container::before{display:none}"),
+}
+
 STYLE = "<style>" + " ".join(CSS.split()) + "</style>"

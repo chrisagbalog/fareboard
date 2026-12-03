@@ -115,7 +115,7 @@ def test_one_way_has_hotel_and_rides_but_no_parking():
 def test_own_vehicle_uses_mileage_rate_and_adds_no_gas():
     r = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY), "own_vehicle")
     assert not any(line.label.startswith("Gas") for line in r.lines)
-    driving = next(line for line in r.lines if line.label == "Driving")
+    driving = next(line for line in r.lines if line.label == "Driving (gas and wear)")
     assert driving.amount == round(1000 * 0.76, 2)
 
 

@@ -33,7 +33,7 @@ from typing import Any
 from fareboard import cost_model
 from fareboard.config import Settings
 from fareboard.cost_model import Line, OptionTotal
-from fareboard.page_style import FONTS_LINK, STYLE
+from fareboard.page_style import FONTS_LINK, STYLE, THEME_CSS
 
 NAMES = {
     "fly": "Fly",
@@ -419,7 +419,11 @@ def build_page(settings: Settings, rows: list[dict[str, Any]], today: date | Non
     out = ['<div class="fb" id="fareboard">']
     if settings.page.get("web_fonts") is True:
         out.append(FONTS_LINK)
-    out += [STYLE, _bar(settings), _brand(settings)]
+    out.append(STYLE)
+    theme = THEME_CSS.get(settings.page.get("theme") or "")
+    if theme:
+        out.append(f"<style>{theme}</style>")
+    out += [_bar(settings), _brand(settings)]
     if switch:
         # One checkbox, off when the page opens. The stylesheet shows the
         # family view or the friends view depending on whether it is ticked.
