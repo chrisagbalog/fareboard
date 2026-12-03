@@ -5,7 +5,9 @@ monospaced labels, one blue accent, white cards on a pale grey ground.
 
 Every rule starts with #fareboard so the site's own theme cannot restyle the
 page and the page cannot restyle the site. Nothing is loaded from another
-address by this stylesheet: no font files, no images. The fonts named first
+address by this stylesheet: no font files, no images. It also holds no square
+brackets, because WordPress reads square brackets in a page as commands. The
+open-and-close arrow on each breakdown is the browser's own for that reason. The fonts named first
 are used if the page has them (see FONTS_LINK); otherwise the next one in
 each list is used.
 """
@@ -80,12 +82,11 @@ font-variant-numeric:tabular-nums}
 #fareboard .fb-collecting{font-family:var(--mono);font-size:12px;letter-spacing:.5px;text-transform:uppercase;
 color:var(--soft);font-weight:600}
 #fareboard .fb-option{border-bottom:1px solid var(--rule)}
-#fareboard .fb-option>summary{display:flex;justify-content:space-between;align-items:baseline;gap:12px;
-padding:14px 0;cursor:pointer;list-style:none;font-weight:800;text-transform:uppercase;font-size:15px;
-letter-spacing:-.2px}
-#fareboard .fb-option>summary::-webkit-details-marker{display:none}
-#fareboard .fb-option>summary::before{content:"+";font-family:var(--mono);color:var(--deep);margin-right:8px}
-#fareboard .fb-option[open]>summary::before{content:"\\2212"}
+#fareboard .fb-option>summary{display:list-item;padding:14px 0;cursor:pointer;font-weight:800;
+text-transform:uppercase;font-size:15px;letter-spacing:-.2px;color:var(--ink)}
+#fareboard .fb-option>summary::marker{color:var(--deep);font-size:12px}
+#fareboard .fb-option-row{display:inline-flex;justify-content:space-between;align-items:baseline;gap:12px;
+width:calc(100% - 18px);vertical-align:top;padding-left:4px}
 #fareboard .fb-option-name{flex:1;min-width:0}
 #fareboard .fb-option-total{font-variant-numeric:tabular-nums;flex-shrink:0}
 #fareboard .fb-flag{font-size:13px;color:var(--mid);background:var(--wash);padding:10px 12px;margin-bottom:6px}

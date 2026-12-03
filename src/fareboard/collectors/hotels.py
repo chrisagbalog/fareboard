@@ -153,7 +153,13 @@ def parse_response(
 
     meta = payload.get("search_metadata")
     meta = meta if isinstance(meta, dict) else {}
-    source_url = _https(meta.get("google_hotels_url"), "https://www.google.com/travel/")
+    raw_link = flights._clean_text(meta.get("google_hotels_url"), 2000)
+    source_url = _https(raw_link, "https://www.google.com/travel/")
+    odd = any(c in raw_link for c in "@\\'") or ".." in raw_link or not raw_link.isascii()
+    if raw_link.startswith("https://www.google.com/travel/") and odd and not any(c in raw_link for c in '"<> '):
+        # The price is real, but this link would be refused when shown. Keep
+        # the price and point at the source's front page instead.
+        source_url = "https://www.google.com/travel/hotels"
     search_id = flights._clean_text(meta.get("id"), 64)
     collected_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 

@@ -39,6 +39,7 @@ from typing import Any
 from fareboard import storage
 from fareboard.collect import read_settings, say
 from fareboard.config import STORED_OPTIONS, VEHICLE_SIZES, ConfigError, Settings
+from fareboard.cost_model import safe_link
 
 MAX_PRICES_PER_RUN = 40
 ITEM_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
@@ -50,7 +51,7 @@ REGION_PATTERN = re.compile(r"^[a-z][a-z_]{1,29}$")
 # The only fields a hand-read price may carry.
 ALLOWED = {
     "option", "item", "vendor", "price", "source_url", "travelers",
-    "vehicle_size", "leg", "note", "read_on", "unit", "region",
+    "vehicle_size", "leg", "note", "read_on", "unit", "region", "withdrawn",
 }
 
 
@@ -100,6 +101,10 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
         host = None
     if not source_url.startswith("https://") or not host or "." not in host or any(c in source_url for c in '"<> '):
         raise EntryError("'source_url' must be a plain https link to a real site.")
+    if not safe_link(source_url):
+        # The page uses the same check. A price saved with a link the page
+        # refuses would be stored and then never counted, with no warning.
+        raise EntryError("'source_url' must not hold '@', a backslash, '..' or letters outside plain English ones.")
 
     travelers = entry.get("travelers", settings.trip.travelers)
     if isinstance(travelers, bool) or not isinstance(travelers, int) or travelers < 1:
@@ -129,6 +134,10 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
             raise EntryError("'read_on' cannot be a day in the future.")
         read_on = read_day.isoformat()
 
+    withdrawn = entry.get("withdrawn", False)
+    if not isinstance(withdrawn, bool):
+        raise EntryError("'withdrawn' must be true or false.")
+
     vendor = _text(entry.get("vendor"), "vendor", 80)
     row = {
         "run_id": run_id,
@@ -151,6 +160,11 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
             "region": region,
         },
     }
+    if withdrawn:
+        # Takes back the figure saved earlier for the same vendor, item, size,
+        # leg and region. Rows are never changed, so a wrong figure is stopped
+        # from counting by saving it once more, marked like this.
+        row["details"]["withdrawn"] = True
     storage.check_row(row)
     return row
 
@@ -185,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--region")
     parser.add_argument("--note")
     parser.add_argument("--read-on", help="The day the price was read, if not today. Like 2028-01-15.")
+    parser.add_argument("--withdrawn", action="store_true",
+                        help="Take back the figure saved earlier for the same vendor, item, size, leg and region.")
     parser.add_argument("--check-only", action="store_true", help="Check the prices but do not save them.")
     args = parser.parse_args(argv)
     try:
@@ -209,7 +225,7 @@ def _main(args: argparse.Namespace) -> int:
                 "price": args.price, "source_url": args.source_url,
                 "vehicle_size": args.vehicle_size, "leg": args.leg,
                 "note": args.note, "read_on": args.read_on,
-                "unit": args.unit, "region": args.region,
+                "unit": args.unit, "region": args.region, "withdrawn": args.withdrawn,
             }
             entries = [{key: value for key, value in single.items() if value is not None}]
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

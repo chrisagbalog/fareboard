@@ -193,3 +193,19 @@ def test_bad_unit_or_region_is_refused(settings, field, value):
              "source_url": "https://energy.example.com/weekly", field: value}
     with pytest.raises(EntryError, match=field):
         build_row(entry, settings, "run-1")
+
+
+def test_a_figure_can_be_saved_as_withdrawn(settings):
+    row = add_price.build_row({**GOOD, "withdrawn": True}, settings, "hand-2")
+    storage.check_row(row)
+    assert row["details"]["withdrawn"] is True
+    assert "withdrawn" not in add_price.build_row(GOOD, settings, "hand-1")["details"]
+    with pytest.raises(add_price.EntryError):
+        add_price.build_row({**GOOD, "withdrawn": "yes"}, settings, "hand-3")
+
+
+@pytest.mark.parametrize("link", ["https://maps.example.com/@38.1,-77.2", "https://www.example.com/a/../b",
+                                  "https://ex\u0430mple.com/"])
+def test_a_link_the_page_would_refuse_is_refused_at_entry(settings, link):
+    with pytest.raises(add_price.EntryError, match="source_url"):
+        add_price.build_row({**GOOD, "source_url": link}, settings, "hand-9")

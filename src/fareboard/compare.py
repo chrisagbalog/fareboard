@@ -55,8 +55,9 @@ def render(results: list[cost_model.OptionTotal]) -> str:
             when = f", read {line.read_on}" if line.read_on else ""
             stale = " STALE" if line.stale else ""
             out.append(f"  ${line.amount:>10,.2f}  {line.label}: {line.vendor}{when}{stale}")
-            if line.link:
-                out.append(f"               {line.link}")
+            link = line.private_link or line.link
+            if link:
+                out.append(f"               {link}")
             if line.note:
                 out.append(f"               {line.note}")
         for item in result.missing:

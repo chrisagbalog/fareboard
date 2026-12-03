@@ -133,6 +133,15 @@ class Site:
                                                     "status": "draft", "comment_status": "closed",
                                                     "ping_status": "closed"})
 
+    def read_page(self, page_id: int) -> Any:
+        return self._call("GET", f"/{page_id}?context=edit")
+
+    def move_to_trash(self, page_id: int) -> None:
+        # Used for one thing only: a page this run has just created that the
+        # site gave the wrong address. The trash can be emptied or restored by
+        # the owner; nothing is deleted for good.
+        self._call("DELETE", f"/{page_id}")
+
     def replace_content(self, page_id: int, content: str) -> dict[str, Any]:
         # Only the content is sent, so the title, the address and whether the
         # page is a draft or published stay as the owner left them.
@@ -164,8 +173,33 @@ def send(site: Any, slug: str, title: str, markup: str) -> str:
     else:
         answer, done = site.create_draft(slug, title, content), "created"
         if not isinstance(answer, dict) or answer.get("slug") != slug:
-            raise PublishError("the site gave the new page a different address ending; "
-                               "check the site for a page left in the trash with the same ending")
+            # Something else on the site already holds this ending. Left alone,
+            # every later run would create one more stray draft.
+            tidied = "the stray draft was left in place and needs removing by hand"
+            new_id = answer.get("id") if isinstance(answer, dict) else None
+            # The id comes from the site's own answer, so it is only acted on
+            # when the answer is plainly the page just made: a draft page
+            # holding exactly the content that was sent. Anything else is left
+            # alone, so a confused or hostile answer cannot get another page trashed.
+            ours = (isinstance(answer, dict) and answer.get("status") == "draft"
+                    and answer.get("type") in (None, "page") and _kept(answer, content)
+                    and isinstance(new_id, int) and not isinstance(new_id, bool) and 0 < new_id < 2**31)
+            if ours:
+                try:
+                    # The answer only says what the page is. Before anything is
+                    # trashed, the page with that number is read back and must
+                    # itself be a draft, hold exactly what was sent, and not be
+                    # the page at the wanted address.
+                    stored = site.read_page(new_id)
+                    if (isinstance(stored, dict) and stored.get("id") == new_id and stored.get("status") == "draft"
+                            and stored.get("type") in (None, "page") and stored.get("slug") != slug
+                            and _kept(stored, content)):
+                        site.move_to_trash(new_id)
+                        tidied = "the stray draft was moved to the trash"
+                except PublishError:
+                    tidied = "the stray draft could not be moved to the trash"
+            raise PublishError("the site gave the new page a different address ending, so something else "
+                               f"on the site already uses it; {tidied}")
         if answer.get("status") != "draft":
             raise PublishError("the new page was not created as a draft")
     if not _kept(answer, content):
@@ -209,6 +243,11 @@ def run(settings: Settings, dry_run: bool = False, today: date | None = None, si
         reason = str(exc) if isinstance(exc, PublishError) else "the price history could not be read"
         _note(run_id, "fault", reason)
         say("error", TITLE, FAILED)
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        # Only the kind of fault is noted: its text could hold a stored value.
+        _note(run_id, "fault", f"unexpected fault: {type(exc).__name__}")
+        say("error", TITLE, CRASHED)
         return 1
 
 

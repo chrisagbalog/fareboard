@@ -277,3 +277,54 @@ def test_run_notes_are_checked_and_sent_to_their_own_table(env, monkeypatch):
     for bad in ({**good, "status": "great"}, {**good, "prices_read": -1}, {**good, "source": ""}):
         with pytest.raises(storage.StorageError):
             storage.save_notes([bad])
+
+
+def test_the_whole_history_is_read_even_when_the_database_caps_each_answer(monkeypatch):
+    stored = [{"id": n, "price": n} for n in range(1, 2301)]
+    asked = []
+
+    def capped(method, query, body=None, timeout=30, table=storage.TABLE):
+        after = int(query.split("id=gt.")[1].split("&")[0])
+        asked.append(after)
+        return [r for r in stored if r["id"] > after][:300]   # a cap lower than the 500 asked for
+
+    monkeypatch.setattr(storage, "_request", capped)
+    rows = storage.read_trip("Made-up trip")
+    assert [r["id"] for r in rows] == list(range(1, 2301))   # the newest rows are there
+    assert asked[-1] == 2300                                 # it stopped on an empty answer, not a short one
+
+
+def test_a_history_too_long_to_read_fails_instead_of_returning_part(monkeypatch):
+    monkeypatch.setattr(storage, "MAX_PAGES", 3)
+    counter = iter(range(1, 10_000))
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": next(counter)} for _ in range(10)])
+    with pytest.raises(storage.StorageError, match="too long"):
+        storage.read_trip("Made-up trip")
+
+
+def test_an_answer_that_is_not_a_list_of_rows_is_refused(monkeypatch):
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: {"message": "made-up"})
+    with pytest.raises(storage.StorageError):
+        storage.read_trip("Made-up trip")
+
+
+@pytest.mark.parametrize("name", ["vendor", "source", "cost_item"])
+def test_square_brackets_are_refused_in_stored_text(name):
+    with pytest.raises(storage.StorageError):
+        storage.check_row({**GOOD, name: "Example [gallery ids=1]"})
+
+
+def test_an_answer_out_of_order_or_repeating_rows_is_refused(monkeypatch):
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": 5}, {"id": 4}])
+    with pytest.raises(storage.StorageError, match="out of order"):
+        storage.read_trip("Made-up trip")
+    answers = iter([[{"id": 1}, {"id": 2}], [{"id": 2}, {"id": 3}], []])
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: next(answers))
+    with pytest.raises(storage.StorageError, match="out of order"):
+        storage.read_trip("Made-up trip")
+
+
+def test_the_same_row_twice_in_one_answer_is_refused(monkeypatch):
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": 5}, {"id": 5}])
+    with pytest.raises(storage.StorageError, match="out of order"):
+        storage.read_trip("Made-up trip")
