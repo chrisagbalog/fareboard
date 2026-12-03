@@ -230,3 +230,62 @@ def test_render_lists_missing_items_and_cheapest():
     text = compare.render(cost_model.build_all(settings_with(), full_rows(), today=TODAY))
     assert text.startswith("Cheapest complete option:")
     assert "missing" in text  # the 15-passenger van has no published mpg
+
+
+def test_a_later_save_replaces_an_earlier_one_on_the_same_day():
+    rows = [r for r in full_rows() if r["cost_item"] != "meal_allowance"]
+    first = row("shared", "meal_allowance", 40, vendor="Example Allowance Office", unit="per_person_day")
+    second = row("shared", "meal_allowance", 60, vendor="Example Allowance Office", unit="per_person_day")
+    first.update(run_id="hand-a", collected_at="2027-06-10T09:00:00+00:00")
+    second.update(run_id="hand-b", collected_at="2027-06-10T11:00:00+00:00")
+    r = find(cost_model.build_all(settings_with(), rows + [second, first], today=TODAY), "own_vehicle")
+    meals = next(line for line in r.lines if line.label == "Meals")
+    assert meals.amount == 60 * 4 * 3   # the cheaper, earlier figure no longer wins
+
+
+def test_readings_saved_together_are_all_kept():
+    rows = [r for r in full_rows() if not (r["cost_item"] == "rental_total" and r["details"].get("vehicle_size") == "minivan")]
+    seven = row("rental_van_round_trip", "rental_total", 650, vehicle_size="minivan", leg="round_trip")
+    eight = row("rental_van_round_trip", "rental_total", 720, vehicle_size="minivan", leg="round_trip")
+    for r in (seven, eight):
+        r.update(run_id="hand-a")
+    kept = cost_model._latest([seven, eight])
+    assert len(kept) == 2
+
+
+def test_a_newer_day_still_replaces_an_older_day():
+    old = row("shared", "tolls", 45, read_on="2027-06-01")
+    new = row("shared", "tolls", 50, read_on="2027-06-10")
+    old.update(run_id="hand-a"); new.update(run_id="hand-b")
+    assert cost_model._latest([old, new]) == [new]
+
+
+def test_no_tolls_can_be_set_in_the_settings_with_a_source():
+    rows = [r for r in full_rows() if r["cost_item"] != "tolls"]
+    s = settings_with(tolls={"value": 0, "source_url": "https://tolls.example.com/route", "read_on": "2027-06-01"})
+    r = find(cost_model.build_all(s, rows, today=TODAY), "own_vehicle")
+    assert r.complete
+    tolls = next(line for line in r.lines if line.label == "Tolls")
+    assert tolls.amount == 0 and tolls.link == "https://tolls.example.com/route"
+    assert tolls.read_on == "2027-06-01" and "No tolls" in tolls.note
+
+
+def test_settings_tolls_are_split_for_a_shared_van():
+    rows = [r for r in full_rows() if r["cost_item"] != "tolls"]
+    s = settings_with(tolls={"value": 30, "source_url": "https://tolls.example.com/route"})
+    r = find(cost_model.build_all(s, rows, friends=True, today=TODAY), "rental_van_round_trip", "12_passenger")
+    assert next(line for line in r.lines if line.label == "Tolls").amount == 15
+
+
+@pytest.mark.parametrize("bad", [
+    {"value": 0},                                                   # no source
+    {"value": 0, "source_url": "http://plain.example.com"},         # not https
+    {"value": -5, "source_url": "https://tolls.example.com/route"},
+    {"value": True, "source_url": "https://tolls.example.com/route"},
+    {"value": "0", "source_url": "https://tolls.example.com/route"},
+    {"value": float("nan"), "source_url": "https://tolls.example.com/route"},
+])
+def test_a_settings_tolls_figure_that_fails_a_check_is_never_used(bad):
+    # Even with a good row in the history, a bad settings figure is not quietly skipped.
+    r = find(cost_model.build_all(settings_with(tolls=bad), full_rows(), today=TODAY), "own_vehicle")
+    assert not r.complete and any(m.startswith("Tolls") for m in r.missing)

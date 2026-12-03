@@ -109,6 +109,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `.github/workflows/ci.yml` | Tests and a secret scan on every change |
 | `.github/workflows/source-check.yml` | The live check, started by hand |
 | `.github/workflows/daily.yml` | The daily run, on a schedule |
+| `.github/workflows/wordpress-check.yml` | A live check that the website login works, started by hand; changes nothing on the site |
 
 ## Secrets, by name
 
@@ -118,6 +119,9 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `SUPABASE_URL` | Address of the price history database |
 | `SUPABASE_SECRET_KEY` | Key that can add and read price rows |
 | `TRIP_SETTINGS` | The owner's real trip settings, as the full text of a settings file |
+| `WP_SITE_URL` | Address of the website the page is published to, starting with https:// |
+| `WP_USERNAME` | A separate website user with the Editor role, used only for publishing |
+| `WP_APP_PASSWORD` | An application password made for that user; never the user's login password |
 
 ## Design choices worth knowing
 
@@ -171,6 +175,13 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   `shared` option with a `unit` (total, per_gallon, per_day, per_person_day)
   and, for gas, a `region`. Counts the owner chooses (miles, meal days, mpg
   with its source) live in the trip settings.
+- **A correction is a new save, and the newest save wins.** Rows are never
+  changed, so a hand-read figure is corrected by saving it again. For each
+  vendor, size, leg and region, only the latest save counts, even when two
+  were made on the same day. Readings saved together in one run are all kept.
+- **"No tolls" is said in the trip settings,** with a link to where it can be
+  checked, because the price history refuses a price of zero. With neither a
+  settings figure nor a stored row, tolls are missing and there is no total.
 - **Every line links to where the price can be booked or checked,** and
   shows when it was read. Hand-read prices older than 14 days are flagged
   stale but still counted. Links are only kept if they are plain https.
