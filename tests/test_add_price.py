@@ -205,7 +205,7 @@ def test_a_figure_can_be_saved_as_withdrawn(settings):
 
 
 @pytest.mark.parametrize("link", ["https://maps.example.com/@38.1,-77.2", "https://www.example.com/a/../b",
-                                  "https://ex\u0430mple.com/"])
+                                  "https://ex\u0430mple.com/", "https://[::ffff:1.2.3.4]/x"])
 def test_a_link_the_page_would_refuse_is_refused_at_entry(settings, link):
     with pytest.raises(add_price.EntryError, match="source_url"):
         add_price.build_row({**GOOD, "source_url": link}, settings, "hand-9")

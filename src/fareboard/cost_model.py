@@ -113,7 +113,9 @@ def safe_link(value: Any) -> str:
     # Refused as well: '@' and a backslash, which can make an address look
     # like one site while going to another; '..', which can walk to another
     # part of a site; and letters from other alphabets that imitate a name.
-    if any(c in value for c in '"<> \n\r\t@\\') or ".." in value or not value.isascii() or not value.isprintable():
+    # Square brackets too: they are how a numeric address is written, and
+    # WordPress reads them as the start of a command.
+    if any(c in value for c in '"<> \n\r\t@\\[]') or ".." in value or not value.isascii() or not value.isprintable():
         return ""
     try:
         host = urllib.parse.urlsplit(value).hostname
@@ -178,23 +180,35 @@ def _read_day(row: dict[str, Any]) -> date | None:
     return None
 
 
-def usable_rows(rows: list[dict[str, Any]], trip_label: str) -> list[dict[str, Any]]:
-    """Rows for this trip only, never the made-up example trip's test rows."""
+# The price history refuses a price at or above this. The same limit is
+# applied when reading, so a row that got past it another way never counts.
+PRICE_LIMIT = 100_000
+
+# Set on a row whose price cannot be used. See checked_rows().
+UNUSABLE = "_unusable"
+
+
+def checked_rows(rows: list[dict[str, Any]], trip_label: str) -> list[dict[str, Any]]:
+    """Rows for this trip only, each marked if its price cannot be used.
+
+    A row with a bad price is kept, marked, and never counted. It is kept
+    because of what it may replace: rows are never changed, so a correction or
+    a withdrawal is a newer save of the same figure. If that newer save were
+    thrown away here for having a bad price, the older figure it was meant to
+    replace would quietly count again. Marked rows take part in choosing the
+    newest save (see _latest) and are dropped straight after.
+
+    A row that cannot be placed at all is dropped here: one for another trip,
+    one with no readable time, or one whose option, item, vendor, leg, size,
+    region or unit is not plain text. Such a row cannot say which figure it
+    belongs to, so it can neither count nor replace anything.
+    """
     kept = []
     for row in rows:
         trip = _details(row).get("trip")
         if trip == TEST_TRIP or trip != trip_label:
             continue
-        price = row.get("price")
-        # A price must already be a number. Text or a yes/no value is dropped,
-        # never turned into a number.
-        if isinstance(price, bool) or not isinstance(price, (int, float)):
-            continue
-        try:
-            price = float(price)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if not math.isfinite(price) or price <= 0 or _read_day(row) is None:
+        if _read_day(row) is None:
             continue
         try:
             # Every stored row has the time it was saved. One without a readable
@@ -209,8 +223,24 @@ def usable_rows(rows: list[dict[str, Any]], trip_label: str) -> list[dict[str, A
         if not all(_details(row).get(k) is None or isinstance(_details(row).get(k), str)
                    for k in ("leg", "vehicle_size", "region", "read_by", "unit")):
             continue
-        kept.append({**row, "price": price})
+        price = row.get("price")
+        # A price must already be a number. Text or a yes/no value is never
+        # turned into a number.
+        usable = not isinstance(price, bool) and isinstance(price, (int, float))
+        if usable:
+            try:
+                price = float(price)
+            except (TypeError, ValueError, OverflowError):
+                usable = False
+        if usable:
+            usable = math.isfinite(price) and 0 < price < PRICE_LIMIT
+        kept.append({**row, "price": price if usable else None, UNUSABLE: not usable})
     return kept
+
+
+def usable_rows(rows: list[dict[str, Any]], trip_label: str) -> list[dict[str, Any]]:
+    """Rows for this trip only whose price can be used. Never the example trip's test rows."""
+    return [r for r in checked_rows(rows, trip_label) if not r[UNUSABLE]]
 
 
 def _matches(row: dict[str, Any], option: str, items: tuple[str, ...], **want: Any) -> bool:
@@ -235,8 +265,11 @@ def _latest(rows: list[dict[str, Any]], today: date | None = None) -> list[dict[
     hand = [r for r in rows if _details(r).get("read_by") == "person"]
     kept: list[dict[str, Any]] = []
     if feed:
+        # The newest day is taken from every feed row, marked ones included, so
+        # an older fare cannot come back because the newest reading was bad.
         newest_day = max(_read_day(r) for r in feed)
-        fresh = [r for r in feed if _read_day(r) == newest_day]
+        # A withdrawn row is never a price, whoever or whatever saved it.
+        fresh = [r for r in feed if _read_day(r) == newest_day and not r.get(UNUSABLE) and not _withdrawn(r)]
         # A feed price past its limit is not counted at all.
         kept += [r for r in fresh if today is None or (today - newest_day).days <= _feed_limits(r)[1]]
     # For each key, only the newest save counts. A save is one run of the
@@ -255,13 +288,20 @@ def _latest(rows: list[dict[str, Any]], today: date | None = None) -> list[dict[
     # A withdrawn row is never a price itself. When the newest save of a
     # figure is a withdrawal, nothing counts for that figure: not that row,
     # and not anything saved before it or with it.
+    # The same goes when the newest save has a price that cannot be used: it
+    # still replaces what came before, and nothing counts for that figure.
+    def counts(row: dict[str, Any]) -> bool:
+        return not _withdrawn(row) and not row.get(UNUSABLE)
+
     return kept + [r for r in hand if _same_save(r, newest[_hand_key(r)])
-                   and not _withdrawn(r) and not _withdrawn(newest[_hand_key(r)])]
+                   and counts(r) and counts(newest[_hand_key(r)])]
 
 
 def _withdrawn(row: dict[str, Any]) -> bool:
     """True if a row takes a figure back. Any mark other than a plain 'false' counts."""
-    return _details(row).get("withdrawn") not in (None, False)
+    # 'is', not '==': in Python 0 == False, so a mark of 0 would otherwise read as "not withdrawn".
+    value = _details(row).get("withdrawn")
+    return not (value is None or value is False)
 
 
 def _save_order(row: dict[str, Any]) -> tuple:
@@ -616,7 +656,7 @@ def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, r
 def build_all(settings: Settings, rows: list[dict[str, Any]], friends: bool = False,
               today: date | None = None) -> list[OptionTotal]:
     """Totals for every enabled option, one per van size for the rental options."""
-    rows = usable_rows(rows, settings.trip.label)
+    rows = checked_rows(rows, settings.trip.label)
     results = []
     for option in settings.enabled_options():
         if option in RENTAL_OPTIONS:

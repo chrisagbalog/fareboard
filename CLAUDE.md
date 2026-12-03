@@ -195,6 +195,14 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   whatever its capitals or spacing. Readings saved together in one run are
   all kept. A figure is taken back by saving it once more with
   `withdrawn: true`.
+- **A bad newer save still replaces the older one.** A row whose price
+  cannot be used (not a plain number, zero or less, or 100,000 or more) is
+  never counted, but it is not thrown away early: it still takes part in
+  choosing the newest save, so the figure it was meant to correct or
+  withdraw cannot quietly count again. A withdrawn row is never a price,
+  whoever saved it, and only a plain `false` or no mark at all means "not
+  withdrawn". Use `checked_rows` when choosing what is current and
+  `usable_rows` when only real prices are wanted.
 - **A price only counts if it is the right kind for the right people.** A
   figure used as a rate must be stored with that rate's unit, and a price for
   the trip must be a whole amount quoted for the whole party. A rental size

@@ -229,23 +229,33 @@ def _why(best: OptionTotal, results: list[OptionTotal]) -> str:
         else:
             reason += f"It is {money(gap)} less than the next cheapest, {title(others[0])}."
     out = f'<p class="fb-why"><strong>Why this one:</strong> {esc(reason)}'
-    if best.lines:
-        largest = max(best.lines, key=lambda line: line.amount)
-        out += (f' Its largest cost is {esc(largest.label.split(",")[0].lower())}, '
-                f'{esc(money(largest.amount))} of the {esc(money(best.total))}.')
+    # Lines of one kind are added together (fares out and back, gas in two
+    # regions), so the amount named is the whole of that kind of cost.
+    kinds: dict[str, float] = {}
+    for line in best.lines:
+        kind = line.label.split(",")[0]
+        kinds[kind] = kinds.get(kind, 0.0) + line.amount
+    if kinds:
+        kind, amount = max(kinds.items(), key=lambda item: (item[1], item[0]))
+        out += (f' Its largest cost is {esc(kind.lower())}, '
+                f'{esc(money(round(amount, 2)))} of the {esc(money(best.total))}.')
     return out + " Price is the only thing compared: not travel time or comfort.</p>"
 
 
 # ---- Price history -----------------------------------------------------------
 
-def daily_totals(settings: Settings, rows: list[dict[str, Any]], friends: bool,
-                 today: date) -> dict[tuple, list[tuple[date, float]]]:
-    """Each option's total on each day there was one, worked out from the rows that existed that day."""
+def daily_totals(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: date,
+                 max_days: int | None = MAX_TREND_DAYS) -> dict[tuple, list[tuple[date, float]]]:
+    """Each option's total on each day there was one, worked out from the rows that existed that day.
+
+    The trend lines show the most recent max_days. With max_days of None,
+    every day since the first price was saved is worked out.
+    """
     start = first_day(settings, rows, today)
     series: dict[tuple, list[tuple[date, float]]] = {}
     if start is None:
         return series
-    day = max(start, today - timedelta(days=MAX_TREND_DAYS - 1))
+    day = start if max_days is None else max(start, today - timedelta(days=max_days - 1))
     while day <= today:
         for result in cost_model.build_all(settings, rows_as_of(rows, day), friends=friends, today=day):
             if result.total is not None:
@@ -274,7 +284,13 @@ def _record(best: OptionTotal, series: dict[tuple, list[tuple[date, float]]]) ->
     for day, total in points:
         rivals = [t for pts in series.values() for d, t in pts if d == day]
         led += total <= min(rivals)
-    text = f"tracked for {days} {'day' if days == 1 else 'days'}, since {since}. "
+    # Count the days honestly: an option can lose its total for a while (a
+    # fare ages out), and those days are not part of its record.
+    span = (points[-1][0] - points[0][0]).days + 1
+    if days == span:
+        text = f"tracked for {days} {'day' if days == 1 else 'days'}, since {since}. "
+    else:
+        text = f"it had a total on {days} of the {span} days since {since}. "
     if low == high:
         text += f"Its total has been {money(low)} on every one of them. "
     else:
@@ -411,7 +427,7 @@ def _view(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: 
                    + _change_text(change_since(settings, rows, best, friends, today, 1), "yesterday")
                    + _change_text(change_since(settings, rows, best, friends, today, 7), "last week")
                    + "</ul>" + _why(best, results)
-                   + _record(best, daily_totals(settings, rows, friends, today)))
+                   + _record(best, daily_totals(settings, rows, friends, today, max_days=None)))
         waiting = sum(1 for r in results if r.total is None)
         if waiting:
             out.append(f'<p class="fb-caveat"><strong>{waiting} of {len(results)} options '
