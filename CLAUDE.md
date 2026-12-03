@@ -101,6 +101,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `src/fareboard/collect.py` | The daily run: read today's prices and save them |
 | `src/fareboard/add_price.py` | Saves prices a person read by hand (train, rentals) |
 | `src/fareboard/cost_model.py` | Adds stored prices up into one total per option and van size |
+| `src/fareboard/page.py` | Builds the page as one block of HTML from the totals; prints nothing |
 | `src/fareboard/compare.py` | Prints the totals for the real trip; private, refuses to run in Actions |
 | `src/fareboard/check_sources.py` | Live check of the feeds and the database |
 | `db/schema.sql` | The price history and run notes tables, and their access rules |
@@ -185,6 +186,13 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 - **Every line links to where the price can be booked or checked,** and
   shows when it was read. Hand-read prices older than 14 days are flagged
   stale but still counted. Links are only kept if they are plain https.
+- **The page shows only what the `page` settings allow.** The starting point
+  in the trip settings is never shown; a vaguer `origin_label` can be given
+  instead. Dates appear only with `show_dates: true`. The built page holds
+  real prices, so it is never printed in a run log or saved to the repository.
+- **The page works without script.** Both settings of the friends switch are
+  built into the page and a checkbox picks one, so nothing runs in the
+  visitor's browser and nothing is loaded from another site.
 - **Standard library first.** The collectors use Python's built-in HTTP tools
   to keep dependencies few. Add a package only when it clearly earns its place.
 

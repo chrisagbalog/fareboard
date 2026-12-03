@@ -97,3 +97,15 @@ alerts:
   buy_windows_days: [30, 7, 1]
   # Warn if nothing is booked this many days before the trip.
   unbooked_red_flag_days: 90
+
+# Optional. What the published page may say about the trip. The page never
+# shows 'origin' from the top of this file. It shows a starting point only if
+# you write one here, so you can keep it as vague as you like.
+# page:
+#   title: "Reunion travel board"
+#   origin_label: "Central Ohio"      # leave out to show no starting point
+#   destination_label: "Denver"       # leave out to use 'destination' above
+#   show_dates: false                 # true shows the arrival and return dates
+#   code_url: "https://github.com/example/fareboard"
+#   notes:
+#     - "A plain-text note shown at the bottom of the page."
