@@ -102,6 +102,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `src/fareboard/collect.py` | The daily run: read today's prices and save them |
 | `src/fareboard/add_price.py` | Saves prices a person read by hand (train, rentals) |
 | `src/fareboard/cost_model.py` | Adds stored prices up into one total per option and van size |
+| `src/fareboard/facts.py` | Works out each option's record from the stored prices: days tracked, low, high, moves, readings. Facts only |
 | `src/fareboard/page.py` | Builds the page as one block of HTML from the totals; prints nothing |
 | `src/fareboard/page_style.py` | The page's stylesheet; every rule is scoped to the page and nothing is loaded from elsewhere |
 | `src/fareboard/publish.py` | Sends the built page to the website: one draft page, then only its content |
@@ -265,6 +266,12 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   days it was the cheapest. Under 7 days it says the record is too short to
   call a trend. It never says what a price will do next; that belongs to the
   buy-or-wait call in Phase 4.
+- **Readings are counted, not only days.** Train and rental prices are read
+  about once a week, so a total can sit still because nobody looked. The
+  record of each option counts the days a price quoted for the trip was read.
+  A published figure (gas, meals, parking, a toll listing, a mileage rate)
+  is not a reading. An option priced only from published figures has no
+  readings at all.
 - **A trend line needs 7 days of real totals.** Each day's total is worked
   out from only the rows that existed that day. With fewer days the page
   says "collecting since" and draws nothing.
