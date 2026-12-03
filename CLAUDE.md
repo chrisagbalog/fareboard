@@ -87,6 +87,7 @@ python -m pytest -q                   # run all tests
 PYTHONPATH=src python -m fareboard.check_sources   # live check; needs the three secrets
 PYTHONPATH=src python -m fareboard.collect --config config/trip.yaml   # one daily run
 PYTHONPATH=src python -m fareboard.add_price --config config/trip.yaml --file prices.json   # save hand-read prices
+PYTHONPATH=src python -m fareboard.publish --dry-run   # build the page, send nothing
 PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE: print the totals; never in Actions
 ```
 
@@ -103,6 +104,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `src/fareboard/cost_model.py` | Adds stored prices up into one total per option and van size |
 | `src/fareboard/page.py` | Builds the page as one block of HTML from the totals; prints nothing |
 | `src/fareboard/page_style.py` | The page's stylesheet; every rule is scoped to the page and nothing is loaded from elsewhere |
+| `src/fareboard/publish.py` | Sends the built page to the website: one draft page, then only its content |
 | `src/fareboard/compare.py` | Prints the totals for the real trip; private, refuses to run in Actions |
 | `src/fareboard/check_sources.py` | Live check of the feeds and the database |
 | `db/schema.sql` | The price history and run notes tables, and their access rules |
@@ -111,6 +113,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `.github/workflows/ci.yml` | Tests and a secret scan on every change |
 | `.github/workflows/source-check.yml` | The live check, started by hand |
 | `.github/workflows/daily.yml` | The daily run, on a schedule |
+| `.github/workflows/publish.yml` | Builds the page and sends it to the website, started by hand; dry run by default |
 | `.github/workflows/wordpress-check.yml` | A live check that the website login works, started by hand; changes nothing on the site |
 
 ## Secrets, by name
@@ -194,6 +197,13 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 - **The page works without script.** Both settings of the friends switch are
   built into the page and a checkbox picks one, so nothing runs in the
   visitor's browser and nothing is loaded from another site.
+- **The publisher keeps exactly one page.** It finds the page by the address
+  ending in `page.slug`, which lives in the trip settings so an unlisted page
+  stays unlisted. The first run creates a draft; later runs replace only the
+  content. It never changes whether the page is a draft or published, stops
+  if two pages share the ending, refuses redirects, and reads the page back
+  to check the site kept it as sent. It prints one fixed line; why a run
+  failed goes to the private notes.
 - **A trend line needs 7 days of real totals.** Each day's total is worked
   out from only the rows that existed that day. With fewer days the page
   says "collecting since" and draws nothing.

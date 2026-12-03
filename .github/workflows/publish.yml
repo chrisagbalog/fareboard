@@ -1,0 +1,68 @@
+name: publish page
+
+# Builds the page from the stored prices and sends it to the website.
+#
+# Started by hand only, from the Actions tab. A workflow that runs on a pull
+# request runs the pull request's own code, so a pull request could read the
+# website login before anyone reviewed it. Started by hand, it runs code that
+# is already merged.
+#
+# The first run creates one draft page. Later runs replace that page's
+# content and nothing else. It never changes whether the page is a draft or
+# published: the owner does that on the website.
+#
+# Everything this run prints is public, so it prints one fixed line: never the
+# site, the page's address, a price or what the site answered. Why a run
+# failed is saved as a private note in the database.
+#
+# Secrets it needs:
+#   TRIP_SETTINGS                       the trip, with page.slug set
+#   SUPABASE_URL, SUPABASE_SECRET_KEY   to read the stored prices
+#   WP_SITE_URL, WP_USERNAME, WP_APP_PASSWORD   the website login
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build the page but send nothing to the website"
+        type: boolean
+        default: true
+
+# Least access: this job can read the code and nothing else.
+permissions:
+  contents: read
+
+# Never send two pages at once.
+concurrency:
+  group: publish-page
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Only code on the main branch may run with the trip and the logins.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to an exact commit so they cannot change underneath us.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: Build the page and send it
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python -m fareboard.publish --dry-run
+          else
+            python -m fareboard.publish
+          fi
+        env:
+          PYTHONPATH: src
+          # Passed as a variable, never pasted into the command.
+          DRY_RUN: ${{ inputs.dry_run }}
+          TRIP_SETTINGS: ${{ secrets.TRIP_SETTINGS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}

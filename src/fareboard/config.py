@@ -6,6 +6,7 @@ file that fails any check is rejected with a message that says what to fix.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -103,6 +104,8 @@ PAGE_TEXT_KEYS = ("title", "origin_label", "destination_label", "code_url")
 PAGE_TEXT_LIMIT = 80
 PAGE_NOTE_LIMIT = 400
 PAGE_NOTES_MAX = 8
+# The ending of the page's address on the website, such as "trip-costs".
+PAGE_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{2,59}")
 
 
 def _check_page(page: Any) -> dict[str, Any]:
@@ -114,6 +117,11 @@ def _check_page(page: Any) -> dict[str, Any]:
         if value is not None and (not isinstance(value, str) or not value.strip()
                                   or len(value) > PAGE_TEXT_LIMIT or not value.isprintable()):
             raise ConfigError(f"'page.{key}' must be plain text of at most {PAGE_TEXT_LIMIT} characters.")
+    slug = page.get("slug")
+    if slug is not None and (not isinstance(slug, str) or not PAGE_SLUG.fullmatch(slug)):
+        raise ConfigError(
+            "'page.slug' must be 3 to 60 lower-case letters, digits or hyphens, starting with a letter or digit."
+        )
     if "show_dates" in page and not isinstance(page["show_dates"], bool):
         raise ConfigError("'page.show_dates' must be true or false.")
     notes = page.get("notes", [])
