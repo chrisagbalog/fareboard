@@ -111,15 +111,23 @@ PAGE_NOTES_MAX = 8
 PAGE_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{2,59}")
 
 
+def _has_markup(text: str) -> bool:
+    """True if text holds an angle or square bracket, which a website could read as markup or a command."""
+    return any(c in text for c in "<>[]")
+
+
 def _check_page(page: Any) -> dict[str, Any]:
     """The optional 'page' section: short plain text, one yes/no, a few notes."""
     if not isinstance(page, dict):
         raise ConfigError("'page' must be a set of named values.")
     for key in PAGE_TEXT_KEYS:
         value = page.get(key)
-        if value is not None and (not isinstance(value, str) or not value.strip()
-                                  or len(value) > PAGE_TEXT_LIMIT or not value.isprintable()):
-            raise ConfigError(f"'page.{key}' must be plain text of at most {PAGE_TEXT_LIMIT} characters.")
+        if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > PAGE_TEXT_LIMIT
+                                  or not value.isprintable() or _has_markup(value)):
+            raise ConfigError(
+                f"'page.{key}' must be plain text of at most {PAGE_TEXT_LIMIT} characters, "
+                "with no angle or square brackets."
+            )
     slug = page.get("slug")
     if slug is not None and (not isinstance(slug, str) or not PAGE_SLUG.fullmatch(slug)):
         raise ConfigError(
@@ -133,7 +141,8 @@ def _check_page(page: Any) -> dict[str, Any]:
     nav = page.get("nav", [])
     if (not isinstance(nav, list) or len(nav) > PAGE_NAV_MAX
             or not all(isinstance(item, dict) and set(item) == {"label", "url"}
-                       and all(isinstance(v, str) and v.strip() and v.isprintable() for v in item.values())
+                       and all(isinstance(v, str) and v.strip() and v.isprintable() and not _has_markup(v)
+                               for v in item.values())
                        and len(item["label"]) <= 24 and len(item["url"]) <= 200 for item in nav)):
         raise ConfigError(
             f"'page.nav' must be a list of at most {PAGE_NAV_MAX} links, each with a short 'label' and a 'url'."
@@ -141,7 +150,7 @@ def _check_page(page: Any) -> dict[str, Any]:
     notes = page.get("notes", [])
     if (not isinstance(notes, list) or len(notes) > PAGE_NOTES_MAX
             or not all(isinstance(n, str) and n.strip() and len(n) <= PAGE_NOTE_LIMIT and n.isprintable()
-                       for n in notes)):
+                       and not _has_markup(n) for n in notes)):
         raise ConfigError(
             f"'page.notes' must be a list of at most {PAGE_NOTES_MAX} plain-text notes, "
             f"each at most {PAGE_NOTE_LIMIT} characters."

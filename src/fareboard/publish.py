@@ -133,6 +133,12 @@ class Site:
                                                     "status": "draft", "comment_status": "closed",
                                                     "ping_status": "closed"})
 
+    def move_to_trash(self, page_id: int) -> None:
+        # Used for one thing only: a page this run has just created that the
+        # site gave the wrong address. The trash can be emptied or restored by
+        # the owner; nothing is deleted for good.
+        self._call("DELETE", f"/{page_id}")
+
     def replace_content(self, page_id: int, content: str) -> dict[str, Any]:
         # Only the content is sent, so the title, the address and whether the
         # page is a draft or published stay as the owner left them.
@@ -164,8 +170,18 @@ def send(site: Any, slug: str, title: str, markup: str) -> str:
     else:
         answer, done = site.create_draft(slug, title, content), "created"
         if not isinstance(answer, dict) or answer.get("slug") != slug:
-            raise PublishError("the site gave the new page a different address ending; "
-                               "check the site for a page left in the trash with the same ending")
+            # Something else on the site already holds this ending. Left alone,
+            # every later run would create one more stray draft.
+            tidied = "the stray draft could not be moved to the trash"
+            new_id = answer.get("id") if isinstance(answer, dict) else None
+            if isinstance(new_id, int) and not isinstance(new_id, bool) and new_id > 0:
+                try:
+                    site.move_to_trash(new_id)
+                    tidied = "the stray draft was moved to the trash"
+                except PublishError:
+                    pass
+            raise PublishError("the site gave the new page a different address ending, so something else "
+                               f"on the site already uses it; {tidied}")
         if answer.get("status") != "draft":
             raise PublishError("the new page was not created as a draft")
     if not _kept(answer, content):
@@ -209,6 +225,11 @@ def run(settings: Settings, dry_run: bool = False, today: date | None = None, si
         reason = str(exc) if isinstance(exc, PublishError) else "the price history could not be read"
         _note(run_id, "fault", reason)
         say("error", TITLE, FAILED)
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        # Only the kind of fault is noted: its text could hold a stored value.
+        _note(run_id, "fault", f"unexpected fault: {type(exc).__name__}")
+        say("error", TITLE, CRASHED)
         return 1
 
 

@@ -57,6 +57,9 @@ class Line:
     read_on: str          # the day the price or figure was read, as 2028-01-15
     stale: bool = False
     note: str = ""
+    # The full link as stored. PRIVATE: it can hold the search itself, so the
+    # page never shows it. Only the private compare command prints it.
+    private_link: str = ""
 
 
 @dataclass
@@ -89,13 +92,31 @@ def safe_link(value: Any) -> str:
     """A plain https link, or "" if the value is not one."""
     if not isinstance(value, str) or not value.startswith("https://"):
         return ""
-    if any(c in value for c in '"<> \n\r\t') or not value.isprintable():
+    # Refused as well: '@' and a backslash, which can make an address look
+    # like one site while going to another; '..', which can walk to another
+    # part of a site; and letters from other alphabets that imitate a name.
+    if any(c in value for c in '"<> \n\r\t@\\') or ".." in value or not value.isascii() or not value.isprintable():
         return ""
     try:
         host = urllib.parse.urlsplit(value).hostname
     except ValueError:
         return ""
     return value if host and "." in host else ""
+
+
+def site_link(value: Any) -> str:
+    """Only the front door of the site a link points to, or "" if the link is not safe.
+
+    A link to a search result carries the search inside it: the airports, the
+    dates and who is travelling. The page is public, so for a trip's own
+    prices it links the vendor's site and nothing more. The full link stays
+    in the private price history.
+    """
+    link = safe_link(value)
+    if not link:
+        return ""
+    host = urllib.parse.urlsplit(link).hostname
+    return f"https://{host}/"
 
 
 def _details(row: dict[str, Any]) -> dict[str, Any]:
@@ -127,6 +148,19 @@ def usable_rows(rows: list[dict[str, Any]], trip_label: str) -> list[dict[str, A
         except (TypeError, ValueError):
             continue
         if not math.isfinite(price) or price <= 0 or _read_day(row) is None:
+            continue
+        try:
+            # Every stored row has the time it was saved. One without a readable
+            # time cannot be placed in the history, so it is not counted at all.
+            datetime.fromisoformat(str(row.get("collected_at")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        # A row is matched and sorted on these values. One that holds anything
+        # but plain text there is dropped, so a single odd row cannot stop the page.
+        if not all(isinstance(row.get(k), str) for k in ("trip_option", "cost_item", "vendor")):
+            continue
+        if not all(_details(row).get(k) is None or isinstance(_details(row).get(k), str)
+                   for k in ("leg", "vehicle_size", "region", "read_by", "unit")):
             continue
         kept.append({**row, "price": price})
     return kept
@@ -198,11 +232,15 @@ def _is_stale(row: dict[str, Any], today: date) -> bool:
 
 def _line(row: dict[str, Any], label: str, today: date, amount: float | None = None, note: str = "") -> Line:
     day = _read_day(row)
+    # A published figure (gas, meals, parking) links to its page in full. A
+    # price for this trip links only to the vendor's site: see site_link().
+    published = row.get("trip_option") == "shared"
     return Line(
         label=label,
         amount=round(row["price"] if amount is None else amount, 2),
         vendor=str(row.get("vendor", "")),
-        link=safe_link(row.get("source_url")),
+        link=safe_link(row.get("source_url")) if published else site_link(row.get("source_url")),
+        private_link=safe_link(row.get("source_url")),
         read_on=day.isoformat() if day else "",
         stale=_is_stale(row, today),
         note=note,
@@ -301,6 +339,9 @@ def _gas(b: _Builder, settings: Settings, size: str) -> None:
         b.result.missing.append("Gas (drive miles not set)")
         return
     for region, region_miles in miles.items():
+        if not isinstance(region, str):
+            b.result.missing.append("Gas (a region name in the settings is not plain text)")
+            return
         gallons = None if _number(region_miles) is None else _number(region_miles) / mpg
         b.rate(f"Gas, {region.replace('_', ' ')}", "gas_price", gallons, "Gallons", shared_cost=True,
                note=f"{region_miles} miles at {mpg:g} mpg, published at {mpg_link}", region=region)

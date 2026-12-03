@@ -167,7 +167,14 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   check for the made-up trip. Leave them out of every real comparison.
 - **Stored text is untrusted when shown.** Names and links come from a feed or
   a file. Storage refuses markup and odd links, and the page must still escape
-  every value and build links only from checked https addresses.
+  every value and build links only from checked https addresses. Square
+  brackets are escaped and refused as well, and the page's own markup and
+  stylesheet hold none: WordPress reads words in square brackets as
+  shortcodes, which are commands it runs.
+- **The whole history is read, in pages, until an empty answer.** The
+  database caps how many rows one answer may hold, and stopping early would
+  quietly drop the newest prices. If the history cannot be read in full the
+  run fails; it never builds a page from part of it.
 - **"No prices today" is not a failure.** A feed that answers with nothing
   (for example, fares not on sale yet) is recorded in the private notes and
   the run still passes. A feed that cannot be read at all fails the run, so
@@ -192,9 +199,14 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   line is added. If the settings give the vehicle's published fuel economy
   (`own_vehicle_mpg`), the line's note also says what gas alone would cost.
   The note never changes a total.
-- **Every line links to where the price can be booked or checked,** and
-  shows when it was read. Hand-read prices older than 14 days are flagged
-  stale but still counted. Links are only kept if they are plain https.
+- **Every line names its source and links to it,** and shows when it was
+  read. A published figure (gas, meals, parking, the mileage rate) links to
+  its page in full. A price for the trip itself links only to the vendor's
+  site, because a link to a search result carries the search: the airports,
+  the dates and who is travelling. The full link stays in the private price
+  history and is printed only by the private `compare` command. Links are
+  kept only if they are plain https with no `@`, backslash or `..`.
+  Hand-read prices older than 14 days are flagged stale but still counted.
 - **The page shows only what the `page` settings allow.** The starting point
   in the trip settings is never shown; a vaguer `origin_label` can be given
   instead. Dates appear only with `show_dates: true`. The built page holds
@@ -212,7 +224,9 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   stays unlisted. The first run creates a draft; later runs replace only the
   content. It never changes whether the page is a draft or published, stops
   if two pages share the ending, refuses redirects, and reads the page back
-  to check the site kept it as sent. It prints one fixed line; why a run
+  to check the site kept it as sent. If the site gives a new page a different
+  ending, it moves that one new page to the trash so strays do not pile up;
+  it never trashes anything else. It prints one fixed line; why a run
   failed goes to the private notes.
 - **A trend line needs 7 days of real totals.** Each day's total is worked
   out from only the rows that existed that day. With fewer days the page

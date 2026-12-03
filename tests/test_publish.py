@@ -38,6 +38,9 @@ class FakeSite:
         self.calls.append(("replace", page_id, content))
         return self._answer(content, id=page_id)
 
+    def move_to_trash(self, page_id):
+        self.calls.append(("trash", page_id))
+
 
 @pytest.fixture
 def world(monkeypatch):
@@ -192,3 +195,28 @@ def test_only_an_exact_address_ending_counts(monkeypatch):
 def test_a_bad_page_address_ending_is_refused(bad):
     with pytest.raises(ConfigError):
         settings({"slug": bad})
+
+
+def test_a_new_page_given_the_wrong_ending_is_moved_to_the_trash(world, capsys):
+    site = FakeSite(new_slug=SLUG + "-2")
+    assert publish.run(settings(PAGE), today=TODAY, site=site) == 1
+    assert [c[0] for c in site.calls] == ["find", "create", "trash"] and site.calls[-1] == ("trash", 7)
+    assert "the stray draft was moved to the trash" in world[-1]["reason"]
+    only_fixed_lines(capsys)
+
+
+def test_only_a_page_this_run_created_is_ever_trashed(world, capsys):
+    for site in (FakeSite(pages=[{"id": 42, "slug": SLUG}], mangle=True), FakeSite(new_status="publish"),
+                 FakeSite(pages=[{"id": 1, "slug": SLUG}, {"id": 2, "slug": SLUG}])):
+        publish.run(settings(PAGE), today=TODAY, site=site)
+        assert "trash" not in [c[0] for c in site.calls]
+    capsys.readouterr()
+
+
+def test_an_unexpected_fault_while_building_is_noted_privately_by_kind_only(world, capsys, monkeypatch):
+    def boom(*a, **k):
+        raise TypeError("made-up stored value that must not be shown or saved")
+    monkeypatch.setattr(publish.page, "build_page", boom)
+    assert publish.run(settings(PAGE), today=TODAY, site=FakeSite()) == 1
+    assert publish.CRASHED in only_fixed_lines(capsys)
+    assert world[-1] == {**world[-1], "status": "fault", "reason": "unexpected fault: TypeError"}

@@ -25,6 +25,9 @@ KEY_ENV = "SUPABASE_SECRET_KEY"
 TABLE = "price_observations"
 NOTES_TABLE = "run_notes"
 NOTE_STATUSES = ("ok", "no data", "fault")
+# Reading the history: rows asked for per answer, and the most answers per run.
+PAGE_ROWS = 500
+MAX_PAGES = 400
 
 REQUIRED = ("run_id", "trip_option", "cost_item", "vendor", "price", "travelers", "source", "source_url")
 
@@ -58,7 +61,7 @@ def check_row(row: dict[str, Any]) -> None:
     # These are shown on a web page later. Markup is refused here as a second
     # line of defence; the page must still escape everything it shows.
     for name in ("vendor", "source", "cost_item"):
-        if any(c in str(row[name]) for c in "<>") or not str(row[name]).isprintable():
+        if any(c in str(row[name]) for c in "<>[]") or not str(row[name]).isprintable():
             raise StorageError(f"'{name}' holds characters that are not allowed.")
     if isinstance(row["travelers"], bool) or not isinstance(row["travelers"], int) or row["travelers"] < 1:
         raise StorageError("'travelers' must be a whole number of 1 or more.")
@@ -160,11 +163,24 @@ def read_trip(trip_label: str) -> list[dict[str, Any]]:
     Rows are matched on the trip label kept in each row's details, so test
     rows from the made-up example trip never come back for a real trip.
     """
-    query = "?" + urllib.parse.urlencode(
-        {"details->>trip": f"eq.{trip_label}", "select": "*", "order": "id.asc", "limit": "5000"}
-    )
-    rows = _request("GET", query)
-    return rows if isinstance(rows, list) else []
+    # The database gives back at most so many rows per answer, and that cap
+    # can be lower than what is asked for. So the history is read in pages
+    # until a page comes back empty. Stopping at the first short page would
+    # quietly lose the newest prices once the history outgrew the cap.
+    rows: list[dict[str, Any]] = []
+    for _ in range(MAX_PAGES):
+        query = "?" + urllib.parse.urlencode({
+            "details->>trip": f"eq.{trip_label}", "select": "*", "order": "id.asc",
+            "limit": str(PAGE_ROWS), "offset": str(len(rows)),
+        })
+        page = _request("GET", query)
+        if not isinstance(page, list) or not all(isinstance(row, dict) for row in page):
+            raise StorageError("The database's answer was not a list of rows.")
+        if not page:
+            return rows
+        rows.extend(page)
+    # Never hand back part of the history as if it were all of it.
+    raise StorageError("The price history is too long to read in one run.")
 
 
 def flight_row(quote: Any, run_id: str, trip_label: str) -> dict[str, Any]:

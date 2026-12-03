@@ -64,6 +64,11 @@ jobs:
     # It prints one fixed line: never the site, the page's address or a price.
     needs: collect
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    # The same group as the hand-started "publish page" job, so the two can
+    # never send a page at the same moment.
+    concurrency:
+      group: publish-page
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

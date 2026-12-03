@@ -59,8 +59,14 @@ STEPS = (
 
 
 def esc(value: Any) -> str:
-    """Any value as text that is safe inside HTML, including inside an attribute."""
-    return html.escape("" if value is None else str(value), quote=True)
+    """Any value as text that is safe inside HTML, including inside an attribute.
+
+    Square brackets are turned into codes too. WordPress reads words in square
+    brackets in a page's content as shortcodes, which are commands it runs, so
+    a vendor name must never be able to carry one.
+    """
+    text = html.escape("" if value is None else str(value), quote=True)
+    return text.replace("[", "&#91;").replace("]", "&#93;")
 
 
 def money(amount: float) -> str:
@@ -157,12 +163,12 @@ def _source(line: Line) -> str:
 
 def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
     out = [f'<details class="fb-option"{" open" if is_open else ""}>',
-           f'<summary><span class="fb-option-name">{esc(title(result))}</span> ']
+           f'<summary><span class="fb-option-row"><span class="fb-option-name">{esc(title(result))}</span> ']
     if result.total is not None:
         out.append(f'<span class="fb-option-total">{esc(money(result.total))}</span>')
     else:
         out.append('<span class="fb-collecting">Collecting</span>')
-    out.append("</summary>")
+    out.append("</span></summary>")
     if result.shared_with_friends:
         out.append('<p class="fb-flag">Van costs are split evenly between two families. '
                    "Meals are for your own family.</p>")

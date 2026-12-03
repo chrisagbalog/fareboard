@@ -150,8 +150,8 @@ def test_change_wording():
 
 
 def test_notes_from_the_settings_are_shown_as_text():
-    out = page.build_page(settings({"notes": ["A <b>made-up</b> note."]}), full_rows(), TODAY)
-    assert "A &lt;b&gt;made-up&lt;/b&gt; note." in out
+    out = page.build_page(settings({"notes": ['A "made-up" note & more.']}), full_rows(), TODAY)
+    assert "A &quot;made-up&quot; note &amp; more." in out
 
 
 def test_the_code_link_must_be_plain_https():
@@ -243,11 +243,11 @@ def test_the_top_bar_appears_only_when_set_up():
 
 def test_a_top_bar_link_that_is_not_plain_https_is_left_out():
     bad = {**BAR, "home_url": "javascript:alert(1)",
-           "nav": [{"label": "Bad", "url": "javascript:alert(1)"}, {"label": "<b>Ok</b>", "url": "https://www.example.com/x"}]}
+           "nav": [{"label": "Bad", "url": "javascript:alert(1)"}, {"label": 'O"k', "url": "https://www.example.com/x"}]}
     out = page.build_page(settings(bad), [], TODAY)
     assert "javascript:" not in out and ">Bad<" not in out
     assert '<span class="fb-site">EXAMPLE_SITE</span>' in out
-    assert "&lt;b&gt;Ok&lt;/b&gt;" in out
+    assert "O&quot;k" in out
 
 
 def test_the_page_names_itself():
@@ -269,6 +269,8 @@ def test_fonts_are_loaded_from_elsewhere_only_when_asked():
     {"nav": [{"label": "Home", "url": "https://www.example.com/", "extra": 1}]},
     {"nav": [{"label": "x" * 25, "url": "https://www.example.com/"}]},
     {"nav": [{"label": "Home", "url": "https://www.example.com/"}] * 7}, {"site_name": 5},
+    {"title": "<img src=x onerror=alert(1)>"}, {"tagline": "[gallery ids=1]"}, {"notes": ["A [shortcode] note"]},
+    {"nav": [{"label": "<b>Home</b>", "url": "https://www.example.com/"}]}, {"site_name": "A]B"},
 ])
 def test_a_bad_top_bar_setting_is_refused(bad):
     with pytest.raises(ConfigError):
@@ -289,3 +291,64 @@ def test_theme_rules_are_added_only_for_a_named_theme():
 def test_the_mileage_line_says_it_covers_gas():
     out = page.build_page(settings(), full_rows(), TODAY)
     assert "Driving (gas and wear)" in out and "so no gas is added" in out
+
+
+def test_square_brackets_from_a_vendor_cannot_reach_the_page_as_a_shortcode():
+    nasty = "[audio src=https://tracker.example.com/a.mp3 autoplay=1]"
+    rows = full_rows() + [row("fly", "airfare", 5, vendor=nasty, read_by="feed")]
+    out = page.build_page(settings(), rows, TODAY)
+    body = out.split("</style>")[-1]
+    assert "[" not in body and "]" not in body
+    assert "&#91;audio src=https://tracker.example.com/a.mp3 autoplay=1&#93;" in out
+
+
+def test_a_trip_price_links_to_the_vendors_site_and_never_to_the_search():
+    search = "https://www.example-travel.com/flights?hl=en&tfs=MADEUPSEARCH&from=AAA&to=BBB&date=2028-03-11"
+    rental = "https://cars.example.com/AAA/BBB/2028-03-11/2028-03-19?sort=price"
+    rows = [r for r in full_rows() if r["cost_item"] not in ("airfare",)]
+    rows += [row("fly", "airfare", 1200, vendor="Example Air", read_by="feed", url=search),
+             row("rental_van_round_trip", "rental_total", 1, vehicle_size="minivan", leg="round_trip", url=rental,
+                 read_on="2027-06-12")]
+    out = page.build_page(settings(), rows, TODAY)
+    assert "MADEUPSEARCH" not in out and "2028-03-11/2028-03-19" not in out and "AAA/BBB" not in out
+    assert 'href="https://www.example-travel.com/"' in out and 'href="https://cars.example.com/"' in out
+    # No link for a trip price carries a path or a search.
+    for line in re.findall(r'<li class="fb-line">(.*?)</li>', out):
+        label = re.search(r'fb-line-label">([^<]+)<', line).group(1)
+        href = re.search(r'href="([^"]+)"', line)
+        if href and not label.startswith(("Gas", "Meals", "Port parking", "Parking", "Tolls", "Driving", "Local driving")):
+            assert re.fullmatch(r"https://[a-z0-9.-]+/", href.group(1)), (label, href.group(1))
+
+
+def test_a_published_figure_keeps_its_full_link_and_the_private_link_is_kept_apart():
+    s = settings()
+    results = page.cost_model.build_all(s, full_rows(), today=TODAY)
+    fly = next(r for r in results if r.option == "fly")
+    air = next(l for l in fly.lines if l.label == "Airfare")
+    assert air.link == "https://vendor.example.com/" and air.private_link == "https://vendor.example.com/book"
+    meals = next(l for l in fly.lines if l.label == "Meals")
+    assert meals.link == "https://vendor.example.com/book"
+
+
+@pytest.mark.parametrize("bad", [
+    "https://good.example.com@evil.example/", "https://good.example.com\\@evil.example/x",
+    "https://www.example.com/travel/../url?q=https://evil.example", "https://ex\u0430mple.com/",
+    "http://www.example.com/", "javascript:alert(1)", "//www.example.com/", "https://localhost/",
+])
+def test_look_alike_and_wandering_links_are_refused(bad):
+    assert page.cost_model.safe_link(bad) == "" and page.cost_model.site_link(bad) == ""
+
+
+def test_a_row_with_odd_values_is_dropped_and_the_page_still_builds():
+    odd = [dict(row("fly", "airfare", 5, read_by="feed"), vendor=["a", "list"]),
+           row("rental_van_round_trip", "rental_total", 5, vehicle_size="minivan", leg=["a", "list"]),
+           dict(row("fly", "bag_fees", 5), details="not a dict"),
+           dict(row("fly", "bag_fees", 5), collected_at="garbled")]
+    plain = page.build_page(settings(), full_rows(), TODAY)
+    assert page.build_page(settings(), full_rows() + odd, TODAY) == plain
+
+
+def test_the_whole_page_holds_no_square_brackets_at_all():
+    for s in (settings(), settings({"theme": "divi", "web_fonts": True, **BAR}, friends=True)):
+        out = page.build_page(s, spread(full_rows(), date(2027, 6, 6), 10), TODAY)
+        assert "[" not in out and "]" not in out
