@@ -161,6 +161,16 @@ def _source(line: Line) -> str:
     return ", ".join(parts)
 
 
+def _note_link(line: Line) -> str:
+    """A short link to where a figure in the note was published, named by its site, or "" if there is none."""
+    link = cost_model.safe_link(line.note_link)
+    name = cost_model.site_name(link)
+    if not link or not name:
+        return ""
+    return (f' Fuel economy from <a href="{esc(link)}" rel="noopener noreferrer nofollow" '
+            f'target="_blank">{esc(name)}</a>.')
+
+
 def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
     out = [f'<details class="fb-option"{" open" if is_open else ""}>',
            f'<summary><span class="fb-option-row"><span class="fb-option-name">{esc(title(result))}</span> ']
@@ -175,7 +185,7 @@ def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
     if result.lines:
         out.append('<ul class="fb-lines">')
         for line in result.lines:
-            note = f'<span class="fb-line-note">{esc(line.note)}</span>' if line.note else ""
+            note = f'<span class="fb-line-note">{esc(line.note)}{_note_link(line)}</span>' if line.note else ""
             out.append('<li class="fb-line"><span class="fb-line-main">'
                        f'<span class="fb-line-label">{esc(line.label)}</span>{note}'
                        f'<span class="fb-line-source">{_source(line)}</span></span>'

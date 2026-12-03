@@ -209,3 +209,15 @@ def test_a_figure_can_be_saved_as_withdrawn(settings):
 def test_a_link_the_page_would_refuse_is_refused_at_entry(settings, link):
     with pytest.raises(add_price.EntryError, match="source_url"):
         add_price.build_row({**GOOD, "source_url": link}, settings, "hand-9")
+
+
+def test_a_gas_price_keeps_its_tenth_of_a_cent_and_nothing_else_may(settings):
+    """Gas is published to a tenth of a cent a gallon. Every other price is whole cents."""
+    from fareboard.add_price import EntryError, build_row
+    gas = {"option": "shared", "item": "gas_price", "vendor": "Example Energy Office", "price": 3.257,
+           "source_url": "https://energy.example.com/weekly", "unit": "per_gallon", "region": "midwest"}
+    assert build_row(gas, settings, "run-1")["price"] == 3.257
+    with pytest.raises(EntryError):
+        build_row({**gas, "price": 3.2571}, settings, "run-1")
+    with pytest.raises(EntryError):
+        build_row({**gas, "unit": "per_day", "item": "port_parking", "price": 20.005}, settings, "run-1")

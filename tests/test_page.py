@@ -352,3 +352,12 @@ def test_the_whole_page_holds_no_square_brackets_at_all():
     for s in (settings(), settings({"theme": "divi", "web_fonts": True, **BAR}, friends=True)):
         out = page.build_page(s, spread(full_rows(), date(2027, 6, 6), 10), TODAY)
         assert "[" not in out and "]" not in out
+
+
+def test_a_fuel_economy_source_is_a_short_link_and_never_a_web_address_in_the_text():
+    out = page.build_page(settings(), full_rows(), TODAY)
+    assert ('Fuel economy from <a href="https://maker.example.com/mv" rel="noopener noreferrer nofollow" '
+            'target="_blank">maker.example.com</a>.') in out
+    words = text_of(out)
+    assert "https://" not in words and "published at" not in words
+    assert "Gas, Midwest" in words and "Gas, midwest" not in words

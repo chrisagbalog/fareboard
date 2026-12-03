@@ -68,6 +68,9 @@ class Line:
     stale: bool = False
     stale_after: int = STALE_DAYS    # the number of days after which this kind of price is flagged
     note: str = ""
+    # Where a figure inside the note was published (a vehicle's fuel economy).
+    # The page shows it as a short link, never as a web address in the text.
+    note_link: str = ""
     # The full link as stored. PRIVATE: it can hold the search itself, so the
     # page never shows it. Only the private compare command prints it.
     private_link: str = ""
@@ -128,6 +131,26 @@ def site_link(value: Any) -> str:
         return ""
     host = urllib.parse.urlsplit(link).hostname
     return f"https://{host}/"
+
+
+def site_name(value: Any) -> str:
+    """A short name for the site a link points to, like example.gov, or "" if the link is not safe."""
+    link = safe_link(value)
+    if not link:
+        return ""
+    host = urllib.parse.urlsplit(link).hostname or ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def _count(value: float) -> str:
+    """A quantity for reading: whole numbers as they are, anything else to one decimal place."""
+    return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.1f}"
+
+
+def _rate_money(value: float) -> str:
+    """A published rate as money. Gas is published to a tenth of a cent, so a third decimal is kept when there is one."""
+    text = f"{value:,.3f}"
+    return "$" + (text[:-1] if text.endswith("0") else text)
 
 
 def _details(row: dict[str, Any]) -> dict[str, Any]:
@@ -301,7 +324,8 @@ def _is_stale(row: dict[str, Any], today: date) -> bool:
     return day is None or (today - day).days > _stale_after(row)
 
 
-def _line(row: dict[str, Any], label: str, today: date, amount: float | None = None, note: str = "") -> Line:
+def _line(row: dict[str, Any], label: str, today: date, amount: float | None = None, note: str = "",
+          note_link: str = "") -> Line:
     day = _read_day(row)
     # A published figure (gas, meals, parking) links to its page in full. A
     # price for this trip links only to the vendor's site: see site_link().
@@ -317,6 +341,7 @@ def _line(row: dict[str, Any], label: str, today: date, amount: float | None = N
         stale=_is_stale(row, today),
         stale_after=_stale_after(row),
         note=note,
+        note_link=safe_link(note_link),
     )
 
 
@@ -349,7 +374,7 @@ class _Builder:
         self.result.lines.append(_line(row, label, self.today, amount, note))
 
     def rate(self, label: str, item: str, quantity: float | None, quantity_text: str,
-             shared_cost: bool = False, note: str = "", **want: Any) -> None:
+             shared_cost: bool = False, note: str = "", note_link: str = "", **want: Any) -> None:
         """Add a published rate times a quantity, or note what is missing."""
         if quantity is None:
             self.result.missing.append(f"{label} ({quantity_text} not set)")
@@ -363,8 +388,9 @@ class _Builder:
         if shared_cost and self.split > 1:
             amount = amount / self.split
             note = (note + " " if note else "") + f"Split evenly between {self.split} families."
-        text = f"{quantity_text}: {quantity:g} at {row['price']:.2f}."
-        self.result.lines.append(_line(row, label, self.today, amount, f"{text} {note}".strip()))
+        # The amount is worked out from the exact quantity; only the text is rounded.
+        text = f"{quantity_text}: {_count(quantity)} at {_rate_money(row['price'])}."
+        self.result.lines.append(_line(row, label, self.today, amount, f"{text} {note}".strip(), note_link))
 
 
 def _number(value: Any) -> float | None:
@@ -423,8 +449,8 @@ def _gas(b: _Builder, settings: Settings, size: str) -> None:
             b.result.missing.append("Gas (a region name in the settings is not plain text)")
             return
         gallons = None if _number(region_miles) is None else _number(region_miles) / mpg
-        b.rate(f"Gas, {region.replace('_', ' ')}", "gas_price", gallons, "Gallons", shared_cost=True,
-               note=f"{region_miles} miles at {mpg:g} mpg, published at {mpg_link}", region=region)
+        b.rate(f"Gas, {region.replace('_', ' ').title()}", "gas_price", gallons, "Gallons", shared_cost=True,
+               note=f"{_count(_number(region_miles))} miles at {mpg:g} mpg.", note_link=mpg_link, region=region)
 
 
 def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
@@ -494,7 +520,8 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
 
     elif option == "own_vehicle":
         miles = _number(_figure(settings, "drive_miles").get("total"))
-        _mileage(b, settings, "Driving (gas and wear)", miles, irs, extra=_gas_alone(b, settings))
+        _mileage(b, settings, "Driving (gas and wear)", miles, irs, extra=_gas_alone(b, settings),
+                 extra_link=_figure(settings, "own_vehicle_mpg").get("source_url"))
         _tolls(b, settings)
         b.rate("Parking at the destination", "port_parking", days, "Days")
         _meals(b, settings, option)
@@ -555,13 +582,13 @@ def _gas_alone(b: _Builder, settings: Settings) -> str:
         if row is None or _number(region_miles) is None:
             return ""
         total += _number(region_miles) / mpg * row["price"]
-    return (f"On gas alone this drive would cost about ${total:,.2f}, at {mpg:g} mpg (published at {link}) "
+    return (f"On gas alone this drive would cost about ${total:,.2f}, at {mpg:g} mpg "
             "and the same published gas prices used for the rentals. The per-mile rate is higher "
             "because it also counts wear, upkeep and the vehicle's loss of value.")
 
 
 def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, rate: float | None,
-             extra: str = "") -> None:
+             extra: str = "", extra_link: Any = "") -> None:
     """Miles at the published per-mile rate from the settings, which already covers gas and wear."""
     link = safe_link(settings.assumptions.get("own_vehicle_rate_source"))
     if miles is None:
@@ -572,8 +599,9 @@ def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, r
         return
     b.result.lines.append(Line(
         label=label, amount=round(miles * rate, 2), vendor="Published mileage rate", link=link,
-        read_on="", note=(f"{miles:g} miles at {rate:.2f} a mile. Covers gas and wear, so no gas is added. "
-                          f"{extra}").strip(),
+        read_on="", note=(f"{_count(miles)} miles at {_rate_money(rate)} a mile. Covers gas and wear, "
+                          f"so no gas is added. {extra}").strip(),
+        note_link=safe_link(extra_link) if extra else "",
     ))
 
 
