@@ -60,6 +60,8 @@ def render(results: list[cost_model.OptionTotal]) -> str:
                 out.append(f"               {link}")
             if line.note:
                 out.append(f"               {line.note}")
+            if line.note_link:
+                out.append(f"               {line.note_link}")
         for item in result.missing:
             out.append(f"  {'missing':>11}  {item}")
     return "\n".join(out)

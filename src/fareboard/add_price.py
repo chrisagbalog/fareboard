@@ -119,6 +119,11 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
     unit = entry.get("unit", "total")
     if unit not in UNITS:
         raise EntryError(f"'unit' must be one of: {', '.join(UNITS)}.")
+    # Money is whole cents. Gas is the one exception: it is published to a
+    # tenth of a cent a gallon, and rounding it would change the figure.
+    places = 3 if unit == "per_gallon" else 2
+    if round(price, places) != price:
+        raise EntryError("'price' has too many decimal places: cents, or a tenth of a cent for a per-gallon price.")
     region = entry.get("region")
     if region is not None and (not isinstance(region, str) or not REGION_PATTERN.match(region)):
         raise EntryError("'region' must be a short name in lower case, like east_coast.")

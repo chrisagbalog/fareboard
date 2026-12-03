@@ -447,7 +447,7 @@ def test_a_withdrawal_works_whatever_unit_or_party_it_is_saved_with():
     back = dict(row("shared", "gas_price", 3.0, vendor="Example Energy Office", region="midwest", unit="total",
                     withdrawn=True, travelers=1), run_id="hand-z", collected_at="2027-06-11T10:00:00+00:00")
     r = find(cost_model.build_all(settings_with(), rows + [back], today=TODAY), "rental_van_round_trip", "minivan")
-    assert not r.complete and "Gas, midwest" in r.missing
+    assert not r.complete and "Gas, Midwest" in r.missing
 
 
 def test_a_feed_row_cannot_claim_a_later_day_than_it_was_saved():
@@ -478,3 +478,27 @@ def test_the_friends_split_needs_the_second_groups_size():
     s.shared_van.clear(); s.shared_van.update({"enabled": True})      # as if a check had been skipped
     r = find(cost_model.build_all(s, full_rows(), friends=True, today=TODAY), "rental_van_round_trip", "12_passenger")
     assert r.total is None and r.missing == ["Seats (the second group's size is not set)"]
+
+
+def test_a_gas_line_reads_cleanly_and_keeps_its_source_as_a_link_not_text():
+    """The note is for a person: region names capitalised, gallons to one decimal, the price as published."""
+    rows = [r for r in full_rows() if not (r["cost_item"] == "gas_price" and r["details"].get("region") == "midwest")]
+    rows.append(row("shared", "gas_price", 3.409, vendor="Example Energy Office", unit="per_gallon", region="midwest"))
+    settings = settings_with(van_mpg={"minivan": {"value": 28, "source_url": "https://maker.example.com/mv"}})
+    r = find(cost_model.build_all(settings, rows, today=TODAY), "rental_van_round_trip", "minivan")
+    gas = {line.label: line for line in r.lines if line.label.startswith("Gas, ")}
+    assert set(gas) == {"Gas, Midwest", "Gas, Rocky Mountain"}
+    line = gas["Gas, Midwest"]
+    assert line.note == "Gallons: 21.4 at $3.409. 600 miles at 28 mpg."
+    assert "http" not in line.note and line.note_link == "https://maker.example.com/mv"
+    # Only the text is rounded. The amount comes from the exact gallons and the exact price.
+    assert line.amount == round(600 / 28 * 3.409, 2)
+    assert gas["Gas, Rocky Mountain"].note.startswith("Gallons: 14.3 at $3.50.")
+
+
+def test_the_gas_alone_note_carries_no_web_address():
+    settings = settings_with(own_vehicle_mpg={"value": 20, "source_url": "https://maker.example.com/own"})
+    r = find(cost_model.build_all(settings, full_rows(), today=TODAY), "own_vehicle", None)
+    line = next(l for l in r.lines if l.label == "Driving (gas and wear)")
+    assert "On gas alone" in line.note and "http" not in line.note
+    assert line.note_link == "https://maker.example.com/own"

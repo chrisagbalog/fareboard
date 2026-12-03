@@ -12,7 +12,8 @@ create table public.price_observations (
                   'rental_van_one_way', 'own_vehicle', 'shared')),
   cost_item     text not null,
   vendor        text not null,
-  price         numeric(10,2) not null check (price > 0 and price < 100000),
+  -- Three decimals because gas is published to a tenth of a cent a gallon.
+  price         numeric(10,3) not null check (price > 0 and price < 100000),
   currency      char(3) not null default 'USD',
   travelers     integer not null check (travelers >= 1),
   source        text not null,

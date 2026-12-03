@@ -205,6 +205,12 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 - **"No tolls" is said in the trip settings,** with a link to where it can be
   checked, because the price history refuses a price of zero. With neither a
   settings figure nor a stored row, tolls are missing and there is no total.
+- **Gas keeps its tenth of a cent.** Gas is published to a tenth of a cent a
+  gallon, so a per-gallon price may have three decimals; every other price is
+  whole cents. On the page, gallons are shown to one decimal, but the amount
+  is always worked out from the exact figures. A vehicle's fuel economy
+  source is shown as a short link named by its site, never as a web address
+  in the text.
 - **Your own vehicle is priced per mile, with gas alone shown as a note.**
   The published per-mile rate covers gas, wear and loss of value, so no gas
   line is added. If the settings give the vehicle's published fuel economy
