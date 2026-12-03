@@ -224,6 +224,10 @@ def parse_settings(raw: Any) -> Settings:
             "'own_vehicle_rate_per_mile' must be a positive number when own_vehicle is enabled."
         )
 
+    bar = assumptions.get("hotel_min_rating")
+    if bar is not None and (isinstance(bar, bool) or not isinstance(bar, (int, float)) or not 0 < bar <= 5):
+        raise ConfigError("'hotel_min_rating' must be a number above 0 and no more than 5, like 4.0.")
+
     page = _check_page(raw.get("page") or {})
 
     return Settings(

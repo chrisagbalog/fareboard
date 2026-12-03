@@ -36,7 +36,7 @@ import math
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from fareboard.config import RENTAL_OPTIONS, VEHICLE_SIZES, Settings
 
@@ -339,12 +339,14 @@ def _hand_key(row: dict[str, Any]) -> tuple:
 
 
 def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], today: date | None = None,
-             travelers: int | None = None, **want: Any) -> dict[str, Any] | None:
+             travelers: int | None = None, keep: Callable[[dict[str, Any]], bool] | None = None,
+             **want: Any) -> dict[str, Any] | None:
     """The cheapest current price for an item, or None.
 
     'travelers', when given, keeps only prices quoted for that many people, so
     a fare for one person can never stand in for the whole party's. 'unit' in
-    'want' may be a tuple of units that are acceptable.
+    'want' may be a tuple of units that are acceptable. 'keep', when given,
+    is one more test a current price must pass (a hotel's quality bar).
     """
     units = want.pop("unit", None)
     # First work out which rows are current, from every row for this figure.
@@ -357,6 +359,8 @@ def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], to
     if travelers is not None:
         candidates = [r for r in candidates if r.get("travelers") == travelers]
     candidates = [r for r in candidates if safe_link(r.get("source_url"))]
+    if keep is not None:
+        candidates = [r for r in candidates if keep(r)]
     if not candidates:
         return None
     return min(candidates, key=lambda r: (r["price"], str(r.get("vendor"))))
@@ -459,6 +463,78 @@ def parking_days(settings: Settings) -> int:
     return (settings.trip.return_starts.date() - settings.trip.must_arrive_by.date()).days + 1
 
 
+def hotel_bar(settings: Settings) -> tuple[int | None, float | None]:
+    """The owner's bar for a hotel worth counting: least stars and least guest rating, if set."""
+    stars = settings.assumptions.get("hotel_min_stars")
+    if isinstance(stars, bool) or not isinstance(stars, int) or not 1 <= stars <= 5:
+        stars = None
+    rating = _number(settings.assumptions.get("hotel_min_rating"))
+    if rating is not None and rating > 5:
+        rating = None
+    return stars, rating
+
+
+def _bar_text(stars: int | None, rating: float | None) -> str:
+    parts = []
+    if stars is not None:
+        parts.append(f"{stars} stars")
+    if rating is not None:
+        parts.append(f"a guest rating of {rating:.1f}")
+    return " and ".join(parts)
+
+
+def meets_hotel_bar(row: dict[str, Any], stars: int | None, rating: float | None) -> bool:
+    """True if a stored hotel price is for a hotel at or above the bar.
+
+    A guest rating bar is strict: a hotel with no rating on record does not
+    count, because nothing shows it is good. The star bar is already applied
+    by the feed's own search, so here it only turns away a hotel whose stars
+    are on record and too few (one asked for by name can be).
+    """
+    d = _details(row)
+    if rating is not None:
+        got = _number(d.get("rating"))
+        if got is None or got > 5 or got < rating:
+            return False
+    if stars is not None:
+        got_stars = d.get("stars")
+        if isinstance(got_stars, int) and not isinstance(got_stars, bool) and got_stars < stars:
+            return False
+    return True
+
+
+def _hotel(b: "_Builder", settings: Settings, option: str, note: str = "") -> None:
+    """Add the cheapest hotel night that meets the owner's bar, or say what is missing."""
+    stars, rating = hotel_bar(settings)
+    want = {"check_in": hotel_check_in(settings, option)}
+    party = b.travelers
+    row = cheapest(b.rows, "fly", ("hotel_stay",), today=b.today, travelers=party, unit=(None, "total"),
+                   keep=lambda r: meets_hotel_bar(r, stars, rating), **want)
+    bar = _bar_text(stars, rating)
+    if row is None:
+        any_for_party = cheapest(b.rows, "fly", ("hotel_stay",), today=b.today, travelers=party,
+                                 unit=(None, "total"), **want)
+        any_at_all = cheapest(b.rows, "fly", ("hotel_stay",), today=b.today, unit=(None, "total"), **want)
+        if any_for_party is not None and bar:
+            b.result.missing.append(f"Hotel night (no hotel in the latest search met your bar of {bar})")
+        elif any_at_all is not None and party:
+            b.result.missing.append(f"Hotel night for {party} travelers")
+        else:
+            b.result.missing.append("Hotel night")
+        return
+    d = _details(row)
+    about = []
+    got_stars, got_rating = d.get("stars"), _number(d.get("rating"))
+    if isinstance(got_stars, int) and not isinstance(got_stars, bool) and 1 <= got_stars <= 5:
+        about.append(f"{got_stars}-star hotel")
+    if got_rating is not None and got_rating <= 5:
+        about.append(f"guest rating {got_rating:.1f} of 5")
+    text = (", ".join(about).capitalize() + ".") if about else ""
+    if bar:
+        text = f"{text} The cheapest found at or above {bar}.".strip()
+    b.result.lines.append(_line(row, "Hotel night", b.today, None, f"{text} {note}".strip()))
+
+
 def hotel_check_in(settings: Settings, option: str) -> str:
     """The night a hotel is needed: the day the option arrives before the event.
 
@@ -530,7 +606,7 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
 
     if option == "fly":
         b.quote("Airfare", "fly", ("airfare",))
-        b.quote("Hotel night", "fly", ("hotel_stay",), check_in=hotel_check_in(settings, "fly"))
+        _hotel(b, settings, "fly")
         b.quote("Checked bags", "fly", ("bag_fees",))
         b.quote("Home airport parking or ride", "fly", ("airport_parking", "airport_ride"))
         b.quote("Airport to destination and back", "fly", ("airport_transfer",))
@@ -540,8 +616,8 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
         for leg, word in (("outbound", "out"), ("return", "home")):
             b.quote(f"Train fares, {word}", "auto_train", ("coach_fares",), leg=leg)
             b.quote(f"Vehicle fee, {word}", "auto_train", ("vehicle_fee",), leg=leg)
-        b.quote("Hotel night", "fly", ("hotel_stay",), check_in=hotel_check_in(settings, option),
-                note="Hotel prices are collected once and shared by every option that stays that night.")
+        _hotel(b, settings, option,
+               note="Hotel prices are collected once and shared by every option that stays that night.")
         local = _number(_figure(settings, "auto_train_drive_miles").get("value"))
         _mileage(b, settings, "Local driving (gas and wear)", local, irs)
         b.rate("Parking at the destination", "port_parking", days, "Days")
@@ -560,8 +636,8 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
                 vehicle_size=size, leg="outbound")
         b.quote("Van rental, home", option, ("rental_total",), shared_cost=True,
                 vehicle_size=size, leg="return")
-        b.quote("Hotel night", "fly", ("hotel_stay",), check_in=hotel_check_in(settings, option),
-                note="Hotel prices are collected once and shared by every option that stays that night.")
+        _hotel(b, settings, option,
+               note="Hotel prices are collected once and shared by every option that stays that night.")
         b.quote("Ride, hotel to destination", option, ("ride",), leg="outbound")
         b.quote("Ride, destination to rental counter", option, ("ride",), leg="return")
         _gas(b, settings, size)
