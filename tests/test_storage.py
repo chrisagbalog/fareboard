@@ -324,6 +324,14 @@ def test_an_answer_out_of_order_or_repeating_rows_is_refused(monkeypatch):
         storage.read_trip("Made-up trip")
 
 
+@pytest.mark.parametrize("ids", [[None, 1], [1, "2"], ["a", "b"], [1, None], [True, 2]])
+def test_row_numbers_of_the_wrong_kind_are_refused_as_a_storage_fault(monkeypatch, ids):
+    """Comparing a number with text or nothing must not stop the run with a different kind of fault."""
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": i} for i in ids])
+    with pytest.raises(storage.StorageError, match="out of order"):
+        storage.read_trip("Made-up trip")
+
+
 def test_the_same_row_twice_in_one_answer_is_refused(monkeypatch):
     monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": 5}, {"id": 5}])
     with pytest.raises(storage.StorageError, match="out of order"):

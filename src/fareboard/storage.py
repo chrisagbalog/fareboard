@@ -183,8 +183,12 @@ def read_trip(trip_label: str) -> list[dict[str, Any]]:
         if not page:
             return rows
         ids = [row.get("id") for row in page]
+        # Check the kind of value first: comparing a number with text or with
+        # nothing would stop the run with the wrong kind of fault.
+        if not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            raise StorageError("The database's answer was out of order.")
         rising = all(a < b for a, b in zip(ids, ids[1:]))     # strictly: the same row twice is refused too
-        if not all(isinstance(i, int) and not isinstance(i, bool) for i in ids) or not rising or ids[0] <= last_id:
+        if not rising or ids[0] <= last_id:
             raise StorageError("The database's answer was out of order.")
         last_id = ids[-1]
         rows.extend(page)
