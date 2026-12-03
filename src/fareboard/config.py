@@ -23,7 +23,7 @@ KNOWN_OPTIONS = (
 )
 
 # Where a price row may be filed: every travel option, plus 'shared' for a
-# published figure that several options use (port parking, gas, meals).
+# published figure that several options use (parking, gas, meals).
 STORED_OPTIONS = KNOWN_OPTIONS + ("shared",)
 
 # Rental vehicle sizes, largest first. Hand-read rental prices use the same names.

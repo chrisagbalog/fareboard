@@ -316,7 +316,7 @@ def test_a_trip_price_links_to_the_vendors_site_and_never_to_the_search():
     for line in re.findall(r'<li class="fb-line">(.*?)</li>', out):
         label = re.search(r'fb-line-label">([^<]+)<', line).group(1)
         href = re.search(r'href="([^"]+)"', line)
-        if href and not label.startswith(("Gas", "Meals", "Port parking", "Parking", "Tolls", "Driving", "Local driving")):
+        if href and not label.startswith(("Gas", "Meals", "Parking", "Tolls", "Driving", "Local driving")):
             assert re.fullmatch(r"https://[a-z0-9.-]+/", href.group(1)), (label, href.group(1))
 
 

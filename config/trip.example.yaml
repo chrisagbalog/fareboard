@@ -10,7 +10,7 @@ trip:
   label: "Example family reunion in Denver"
   origin: "Columbus, OH"
   destination: "Denver, CO"
-  # The event you must not miss (a wedding, a reunion, a conference, a sailing).
+  # The event you must not miss (a wedding, a reunion, a conference).
   must_arrive_by: "2028-03-12T11:00"
   return_starts: "2028-03-19T07:00"
   travelers: 4
@@ -84,7 +84,7 @@ assumptions:
   # checked. Use 0 for a route with no tolls. Leave this out to use a tolls
   # figure saved in the price history instead.
   # tolls: {value: 0, source_url: "https://www.example.com/tolls", read_on: "2028-01-15"}
-  # Days of meals on the road for each option (meals on board are included).
+  # Days of meals on the road for each option.
   # meal_days: {fly: 2, rental_van_round_trip: 4, own_vehicle: 4}
   # Optional. Children's ages change hotel prices. List them here and they are
   # counted as children; everyone else in 'travelers' is counted as an adult.

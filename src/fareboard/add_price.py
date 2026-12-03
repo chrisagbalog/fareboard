@@ -50,7 +50,7 @@ REGION_PATTERN = re.compile(r"^[a-z][a-z_]{1,29}$")
 # The only fields a hand-read price may carry.
 ALLOWED = {
     "option", "item", "vendor", "price", "source_url", "travelers",
-    "vehicle_size", "leg", "note", "read_on", "unit", "region",
+    "vehicle_size", "leg", "note", "read_on", "unit", "region", "withdrawn",
 }
 
 
@@ -129,6 +129,10 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
             raise EntryError("'read_on' cannot be a day in the future.")
         read_on = read_day.isoformat()
 
+    withdrawn = entry.get("withdrawn", False)
+    if not isinstance(withdrawn, bool):
+        raise EntryError("'withdrawn' must be true or false.")
+
     vendor = _text(entry.get("vendor"), "vendor", 80)
     row = {
         "run_id": run_id,
@@ -151,6 +155,11 @@ def build_row(entry: dict[str, Any], settings: Settings, run_id: str) -> dict[st
             "region": region,
         },
     }
+    if withdrawn:
+        # Takes back the figure saved earlier for the same vendor, item, size,
+        # leg and region. Rows are never changed, so a wrong figure is stopped
+        # from counting by saving it once more, marked like this.
+        row["details"]["withdrawn"] = True
     storage.check_row(row)
     return row
 

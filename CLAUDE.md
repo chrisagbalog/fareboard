@@ -189,8 +189,19 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   with its source) live in the trip settings.
 - **A correction is a new save, and the newest save wins.** Rows are never
   changed, so a hand-read figure is corrected by saving it again. For each
-  vendor, size, leg and region, only the latest save counts, even when two
-  were made on the same day. Readings saved together in one run are all kept.
+  vendor, size, leg and region, only the latest save counts, by the time it
+  was saved and not by the day it was read. A vendor's name is matched
+  whatever its capitals or spacing. Readings saved together in one run are
+  all kept. A figure is taken back by saving it once more with
+  `withdrawn: true`.
+- **A price only counts if it is the right kind for the right people.** A
+  figure used as a rate must be stored with that rate's unit, and a price for
+  the trip must be a whole amount quoted for the whole party. A rental size
+  with fewer seats than the group, counting the second family when the
+  friends switch is on, has no total.
+- **Feed prices age out.** An airfare is flagged after 3 days and no longer
+  counted after 7; a hotel price after 10 and 21. The option then shows as
+  incomplete instead of calling an old fare today's price.
 - **"No tolls" is said in the trip settings,** with a link to where it can be
   checked, because the price history refuses a price of zero. With neither a
   settings figure nor a stored row, tolls are missing and there is no total.
@@ -207,6 +218,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   history and is printed only by the private `compare` command. Links are
   kept only if they are plain https with no `@`, backslash or `..`.
   Hand-read prices older than 14 days are flagged stale but still counted.
+  Labels on the page name no kind of destination, so they fit any trip.
 - **The page shows only what the `page` settings allow.** The starting point
   in the trip settings is never shown; a vaguer `origin_label` can be given
   instead. Dates appear only with `show_dates: true`. The built page holds

@@ -12,7 +12,7 @@ name: daily prices
 # did is saved as private notes in the database.
 on:
   schedule:
-    # Every day at 10:23 UTC (early morning in the eastern US). The odd minute
+    # Every day at 10:23 UTC. The odd minute
     # is on purpose: GitHub delays jobs that all start on the hour.
     - cron: "23 10 * * *"
   workflow_dispatch:

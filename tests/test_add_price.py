@@ -193,3 +193,12 @@ def test_bad_unit_or_region_is_refused(settings, field, value):
              "source_url": "https://energy.example.com/weekly", field: value}
     with pytest.raises(EntryError, match=field):
         build_row(entry, settings, "run-1")
+
+
+def test_a_figure_can_be_saved_as_withdrawn(settings):
+    row = add_price.build_row({**GOOD, "withdrawn": True}, settings, "hand-2")
+    storage.check_row(row)
+    assert row["details"]["withdrawn"] is True
+    assert "withdrawn" not in add_price.build_row(GOOD, settings, "hand-1")["details"]
+    with pytest.raises(add_price.EntryError):
+        add_price.build_row({**GOOD, "withdrawn": "yes"}, settings, "hand-3")

@@ -108,8 +108,8 @@ def test_one_way_has_hotel_and_rides_but_no_parking():
     r = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY),
              "rental_van_one_way", "minivan")
     labels = [line.label for line in r.lines]
-    assert "Hotel night" in labels and "Ride, hotel to port" in labels
-    assert "Port parking" not in labels
+    assert "Hotel night" in labels and "Ride, hotel to destination" in labels
+    assert "Parking at the destination" not in labels
 
 
 def test_own_vehicle_uses_mileage_rate_and_adds_no_gas():
@@ -314,3 +314,90 @@ def test_gas_alone_says_nothing_when_anything_is_missing(change):
         rows = [r for r in rows if r["details"].get("region") != "midwest"]
     r = find(cost_model.build_all(settings_with(own_vehicle_mpg=mpg), rows, today=TODAY), "own_vehicle")
     assert all("On gas alone" not in line.note for line in r.lines)
+
+
+# ---- Security gate, Phases 2 and 3 ----
+
+def test_a_figure_saved_with_the_wrong_unit_is_never_multiplied():
+    rows = [r for r in full_rows() if r["cost_item"] != "port_parking"]
+    rows.append(row("shared", "port_parking", 160, vendor="Example Port", unit="total"))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "own_vehicle")
+    assert not r.complete and "Parking at the destination" in r.missing
+
+
+def test_a_rate_is_never_read_as_a_whole_price():
+    rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"]
+    rows.append(row("fly", "bag_fees", 35, unit="per_day"))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert not r.complete and "Checked bags" in r.missing
+
+
+def test_an_old_feed_price_is_flagged_then_dropped():
+    s = settings_with()
+    flagged = find(cost_model.build_all(s, full_rows(), today=date(2027, 6, 15)), "fly")    # 5 days old
+    air = next(line for line in flagged.lines if line.label == "Airfare")
+    assert flagged.complete and air.stale and air.stale_after == 3
+    dropped = find(cost_model.build_all(s, full_rows(), today=date(2027, 6, 20)), "fly")    # 10 days old
+    assert not dropped.complete and "Airfare" in dropped.missing
+    fresh = [dict(r, collected_at="2027-06-14T12:00:00+00:00") if r["cost_item"] == "airfare" else r for r in full_rows()]
+    line = next(l for l in find(cost_model.build_all(s, fresh, today=TODAY), "fly").lines if l.label == "Airfare")
+    assert not line.stale
+
+
+def test_a_correction_saved_later_wins_even_if_dated_earlier():
+    rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"]
+    typo = dict(row("fly", "bag_fees", 14, read_on="2027-06-12"), run_id="hand-a", collected_at="2027-06-12T09:00:00+00:00")
+    fix = dict(row("fly", "bag_fees", 140, read_on="2027-06-11"), run_id="hand-b", collected_at="2027-06-12T10:00:00+00:00")
+    r = find(cost_model.build_all(settings_with(), rows + [fix, typo], today=TODAY), "fly")
+    assert next(line for line in r.lines if line.label == "Checked bags").amount == 140
+
+
+def test_a_vendors_name_is_matched_whatever_its_capitals_or_spacing():
+    rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"]
+    old = dict(row("fly", "bag_fees", 14, vendor="example  vendor", read_on="2027-03-01"), run_id="hand-a")
+    new = dict(row("fly", "bag_fees", 140, vendor="Example Vendor", read_on="2027-06-10"), run_id="hand-b")
+    r = find(cost_model.build_all(settings_with(), rows + [old, new], today=TODAY), "fly")
+    assert next(line for line in r.lines if line.label == "Checked bags").amount == 140
+
+
+def test_a_withdrawn_figure_stops_counting():
+    rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"]
+    wrong = dict(row("fly", "bag_fees", 14), run_id="hand-a", collected_at="2027-06-10T09:00:00+00:00")
+    taken_back = dict(row("fly", "bag_fees", 14, withdrawn=True), run_id="hand-b", collected_at="2027-06-10T10:00:00+00:00")
+    r = find(cost_model.build_all(settings_with(), rows + [wrong, taken_back], today=TODAY), "fly")
+    assert not r.complete and "Checked bags" in r.missing
+
+
+def test_a_price_for_fewer_people_never_stands_in_for_the_party():
+    rows = [r for r in full_rows() if r["cost_item"] != "hotel_stay"]
+    rows.append(row("fly", "hotel_stay", 90, vendor="Example Inn", read_by="feed", check_in="2028-03-11", travelers=1))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert not r.complete and "Hotel night for 4 travelers" in r.missing
+    # A cheaper fare for one person does not hide the party's real fare.
+    rows = full_rows() + [row("fly", "airfare", 300, vendor="Example Air", read_by="feed", travelers=1)]
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    assert next(line for line in r.lines if line.label == "Airfare").amount == 1200
+
+
+def test_a_vehicle_too_small_for_the_group_has_no_total():
+    raw = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    raw["trip"]["travelers"] = 9
+    raw["assumptions"].update(settings_with().assumptions)
+    s = parse_settings(raw)
+    rows = [dict(r, travelers=9) for r in full_rows()]
+    results = cost_model.build_all(s, rows, today=TODAY)
+    mini = find(results, "rental_van_round_trip", "minivan")
+    assert mini.total is None and mini.missing == ["Seats (this size carries 7; the group is 9)"]
+    assert find(results, "rental_van_round_trip", "12_passenger").complete
+
+
+def test_the_second_family_counts_toward_the_seats():
+    raw = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    raw["trip"]["travelers"] = 8
+    raw["shared_van"] = {"enabled": True, "extra_travelers": 6}
+    raw["assumptions"].update(settings_with().assumptions)
+    s = parse_settings(raw)
+    rows = [dict(r, travelers=8) for r in full_rows()]
+    twelve = find(cost_model.build_all(s, rows, friends=True, today=TODAY), "rental_van_round_trip", "12_passenger")
+    assert twelve.total is None and "the group is 14" in twelve.missing[0]
+    assert find(cost_model.build_all(s, rows, friends=False, today=TODAY), "rental_van_round_trip", "12_passenger").complete

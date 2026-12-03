@@ -157,7 +157,7 @@ def _source(line: Line) -> str:
     if read:
         parts.append(f"read {esc(read)}")
     if line.stale:
-        parts.append(f'<span class="fb-stale">older than {cost_model.STALE_DAYS} days</span>')
+        parts.append(f'<span class="fb-stale">older than {line.stale_after} days</span>')
     return ", ".join(parts)
 
 
@@ -360,8 +360,8 @@ def _view(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: 
                        f'{"is" if waiting == 1 else "are"} still collecting prices,</strong> '
                        "so a cheaper one may appear.</p>")
         if best.stale:
-            out.append('<p class="fb-caveat">This total uses a hand-read price older than '
-                       f"{cost_model.STALE_DAYS} days.</p>")
+            out.append('<p class="fb-caveat">This total uses a price that has not been read again '
+                       "for a while. It is marked in the breakdown.</p>")
     else:
         out.append('<h1 class="fb-headline">Cheapest way there today: '
                    '<span class="fb-best-name">collecting.</span></h1>'
