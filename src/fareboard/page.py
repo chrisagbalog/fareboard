@@ -4,6 +4,8 @@ The page is built by the private daily run and sent to the website. A
 visitor's browser never talks to the price history, and the page needs no
 script to work.
 
+The look of the page is the stylesheet in page_style.py.
+
 Three rules shape everything here:
 
 1. Nothing is guessed. A total appears only when the cost model has every
@@ -31,6 +33,7 @@ from typing import Any
 from fareboard import cost_model
 from fareboard.config import Settings
 from fareboard.cost_model import Line, OptionTotal
+from fareboard.page_style import STYLE
 
 NAMES = {
     "fly": "Fly",
@@ -41,14 +44,10 @@ NAMES = {
 }
 SIZES = {"15_passenger": "15-passenger van", "12_passenger": "12-passenger van", "minivan": "minivan"}
 
-# Only what the friends switch needs to work without script. The look of the
-# page is a separate stylesheet, added in the design step.
-SWITCH_STYLE = (
-    "<style>"
-    "#fb-friends:not(:checked)~.fb-view-friends{display:none}"
-    "#fb-friends:checked~.fb-view-family{display:none}"
-    "</style>"
-)
+# The fewest days of history before a trend line is drawn. Fewer than this and
+# a line would suggest a trend that is not there yet.
+MIN_TREND_DAYS = 7
+MAX_TREND_DAYS = 90
 
 STEPS = (
     "Every morning a scheduled job collects flight and hotel prices from a licensed feed.",
@@ -127,14 +126,19 @@ def change_since(settings: Settings, rows: list[dict[str, Any]], result: OptionT
 
 def _change_text(amount: float | None, since: str) -> str:
     if amount is None:
-        return ""
+        return f'<li class="fb-change">Since {esc(since)}: collecting</li>'
     if amount == 0:
         return f'<li class="fb-change fb-flat">No change since {esc(since)}</li>'
-    word, cls = ("up", "fb-up") if amount > 0 else ("down", "fb-down")
-    return f'<li class="fb-change {cls}">{word.capitalize()} {esc(money(abs(amount)))} since {esc(since)}</li>'
+    word, cls = ("Up", "fb-up") if amount > 0 else ("Down", "fb-down")
+    return f'<li class="fb-change {cls}">{word} {esc(money(abs(amount)))} since {esc(since)}</li>'
 
 
 # ---- Pieces of the page ------------------------------------------------------
+
+def _head(number: int, text: str) -> str:
+    return (f'<div class="fb-head"><span class="fb-num" aria-hidden="true">{number:02d}</span>'
+            f'<h2 class="fb-label">{esc(text)}</h2></div>')
+
 
 def _source(line: Line) -> str:
     """Where a figure came from: the vendor, linked when the link is safe, and the day it was read."""
@@ -143,7 +147,7 @@ def _source(line: Line) -> str:
     if link:
         vendor = f'<a href="{esc(link)}" rel="noopener noreferrer nofollow" target="_blank">{vendor}</a>'
     read = day_text(line.read_on)
-    parts = [vendor]
+    parts = [f"Source: {vendor}"]
     if read:
         parts.append(f"read {esc(read)}")
     if line.stale:
@@ -151,8 +155,8 @@ def _source(line: Line) -> str:
     return ", ".join(parts)
 
 
-def _breakdown(result: OptionTotal) -> str:
-    out = [f'<details class="fb-option" data-complete="{"yes" if result.complete else "no"}">',
+def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
+    out = [f'<details class="fb-option"{" open" if is_open else ""}>',
            f'<summary><span class="fb-option-name">{esc(title(result))}</span> ']
     if result.total is not None:
         out.append(f'<span class="fb-option-total">{esc(money(result.total))}</span>')
@@ -165,14 +169,15 @@ def _breakdown(result: OptionTotal) -> str:
     if result.lines:
         out.append('<ul class="fb-lines">')
         for line in result.lines:
-            out.append('<li class="fb-line">'
-                       f'<span class="fb-line-label">{esc(line.label)}</span> '
-                       f'<span class="fb-line-amount">{esc(money(line.amount))}</span>'
-                       f'<span class="fb-line-source">{_source(line)}</span>')
-            if line.note:
-                out.append(f'<span class="fb-line-note">{esc(line.note)}</span>')
-            out.append("</li>")
+            note = f'<span class="fb-line-note">{esc(line.note)}</span>' if line.note else ""
+            out.append('<li class="fb-line"><span class="fb-line-main">'
+                       f'<span class="fb-line-label">{esc(line.label)}</span>{note}'
+                       f'<span class="fb-line-source">{_source(line)}</span></span>'
+                       f'<span class="fb-line-amount">{esc(money(line.amount))}</span></li>')
         out.append("</ul>")
+    if result.total is not None:
+        out.append(f'<p class="fb-sum"><span>Total for {people}</span>'
+                   f"<span>{esc(money(result.total))}</span></p>")
     if result.missing:
         out.append('<p class="fb-missing-head">Still collecting, so there is no total yet:</p>'
                    '<ul class="fb-missing">')
@@ -182,72 +187,160 @@ def _breakdown(result: OptionTotal) -> str:
     return "".join(out)
 
 
-def _view(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: date) -> str:
-    """The answer, the comparison and the breakdowns, for one setting of the friends switch."""
-    results = _sorted(cost_model.build_all(settings, rows, friends=friends, today=today))
-    best = cost_model.cheapest_complete(results)
-    people = settings.trip.travelers
-    cls = "fb-view-friends" if friends else "fb-view-family"
-    out = [f'<div class="fb-view {cls}">', '<section class="fb-answer">',
-           '<h2 class="fb-label">Cheapest way there today</h2>']
-    if best is not None:
-        out.append(f'<p class="fb-best-name">{esc(title(best))}</p>'
-                   f'<p class="fb-best-total">{esc(money(best.total))} '
-                   f'<span class="fb-best-for">for {people} {"traveler" if people == 1 else "travelers"}, '
-                   "door to door</span></p>")
-        changes = (_change_text(change_since(settings, rows, best, friends, today, 1), "yesterday")
-                   + _change_text(change_since(settings, rows, best, friends, today, 7), "last week"))
-        if changes:
-            out.append(f'<ul class="fb-changes">{changes}</ul>')
-        waiting = sum(1 for r in results if r.total is None)
-        if waiting:
-            out.append(f'<p class="fb-caveat">{waiting} of {len(results)} options {"is" if waiting == 1 else "are"} still collecting '
-                       "prices, so a cheaper one may appear.</p>")
-        if best.stale:
-            out.append(f'<p class="fb-caveat">This total uses a hand-read price older than '
-                       f"{cost_model.STALE_DAYS} days.</p>")
+def _card(result: OptionTotal, best: OptionTotal | None) -> str:
+    """One option in the comparison: its total and how far it is from the cheapest, or what it needs."""
+    is_best = best is not None and result is best
+    if result.total is not None:
+        detail = " · ".join(dict.fromkeys(line.label.split(",")[0] for line in result.lines))
+        total = f'<span class="fb-card-total">{esc(money(result.total))}</span>'
+        rank = "Cheapest" if is_best else f"+{money(result.total - best.total)}"
+        side = f'{total}<span class="fb-rank fb-mono">{esc(rank)}</span>'
     else:
-        out.append('<p class="fb-collecting">Collecting. No option has every price yet, '
-                   "so there is no total to show. Nothing here is estimated.</p>")
-    out.append("</section>")
+        detail = "Needs: " + " · ".join(result.missing)
+        side = '<span class="fb-collecting">Collecting</span>'
+    return (f'<li class="fb-card{" fb-card-best" if is_best else ""}"><span class="fb-card-main">'
+            f'<span class="fb-card-name">{esc(title(result))}</span>'
+            f'<span class="fb-card-detail fb-mono">{esc(detail)}</span></span>'
+            f'<span class="fb-card-side">{side}</span></li>')
 
-    out.append('<section class="fb-compare"><h2 class="fb-label">Every option</h2>'
-               '<table class="fb-table"><thead><tr><th scope="col">Option</th>'
-               '<th scope="col">Total</th></tr></thead><tbody>')
+
+# ---- Price history -----------------------------------------------------------
+
+def first_day(settings: Settings, rows: list[dict[str, Any]], today: date) -> date | None:
+    """The first day any price for this trip was saved, or None if there are none."""
+    days = []
+    for row in rows_as_of(cost_model.usable_rows(rows, settings.trip.label), today):
+        days.append(datetime.fromisoformat(str(row["collected_at"]).replace("Z", "+00:00")).date())
+    return min(days) if days else None
+
+
+def daily_totals(settings: Settings, rows: list[dict[str, Any]], friends: bool,
+                 today: date) -> dict[tuple, list[tuple[date, float]]]:
+    """Each option's total on each day there was one, worked out from the rows that existed that day."""
+    start = first_day(settings, rows, today)
+    series: dict[tuple, list[tuple[date, float]]] = {}
+    if start is None:
+        return series
+    day = max(start, today - timedelta(days=MAX_TREND_DAYS - 1))
+    while day <= today:
+        for result in cost_model.build_all(settings, rows_as_of(rows, day), friends=friends, today=day):
+            if result.total is not None:
+                series.setdefault(_key(result), []).append((day, result.total))
+        day += timedelta(days=1)
+    return series
+
+
+def sparkline(points: list[tuple[date, float]]) -> str:
+    """A small line of an option's total over time, drawn from real daily totals only."""
+    width, height, pad = 120, 36, 4
+    first, last = points[0][0], points[-1][0]
+    span = max((last - first).days, 1)
+    low, high = min(p[1] for p in points), max(p[1] for p in points)
+    spread = (high - low) or 1.0
+    coords = []
+    for day, total in points:
+        x = pad + (width - 2 * pad) * (day - first).days / span
+        y = height / 2 if high == low else pad + (height - 2 * pad) * (1 - (total - low) / spread)
+        coords.append(f"{x:.1f},{y:.1f}")
+    label = (f"Total from {money(points[0][1])} on {day_text(first)} "
+             f"to {money(points[-1][1])} on {day_text(last)}")
+    end_x, end_y = coords[-1].split(",")
+    return (f'<svg class="fb-spark" role="img" aria-label="{esc(label)}" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}"><polyline fill="none" stroke="#2C7196" stroke-width="2" '
+            f'stroke-linejoin="round" stroke-linecap="round" points="{" ".join(coords)}"/>'
+            f'<circle cx="{end_x}" cy="{end_y}" r="3.5" fill="#2C7196"/></svg>')
+
+
+def _history(settings: Settings, rows: list[dict[str, Any]], results: list[OptionTotal],
+             friends: bool, today: date) -> str:
+    start = first_day(settings, rows, today)
+    series = daily_totals(settings, rows, friends, today)
+    drawn = []
     for result in results:
-        best_mark = ' class="fb-row-best"' if best is not None and result is best else ""
-        if result.total is not None:
-            cell = esc(money(result.total))
-        else:
-            cell = ('<span class="fb-collecting">Collecting</span> '
-                    f'<span class="fb-waiting-on">waiting on {esc(", ".join(result.missing))}</span>')
-        out.append(f'<tr{best_mark}><th scope="row">{esc(title(result))}</th><td>{cell}</td></tr>')
-    out.append("</tbody></table></section>")
+        points = series.get(_key(result), [])
+        if len(points) >= MIN_TREND_DAYS:
+            low, high = min(p[1] for p in points), max(p[1] for p in points)
+            drawn.append('<li class="fb-trend">'
+                         f'<span class="fb-trend-name">{esc(title(result))}</span>{sparkline(points)}'
+                         f'<span class="fb-trend-text fb-mono">{len(points)} days · low {esc(money(low))} · '
+                         f"high {esc(money(high))} · now {esc(money(points[-1][1]))}</span></li>")
+    if drawn:
+        return f'<ul class="fb-trends">{"".join(drawn)}</ul>'
+    since = f"Collecting since {day_text(start)}" if start else "Collecting"
+    return ('<div class="fb-wait">'
+            f'<p class="fb-wait-head fb-mono">{esc(since)}</p>'
+            f'<p class="fb-wait-text">A line for each option appears here once it has {MIN_TREND_DAYS} days '
+            "of totals. Until then a line would suggest a trend that is not there yet.</p></div>")
 
-    out.append('<section class="fb-breakdown"><h2 class="fb-label">Where each number comes from</h2>')
-    out.extend(_breakdown(result) for result in results)
-    out.append("</section></div>")
-    return "".join(out)
 
+# ---- The page ----------------------------------------------------------------
 
-def _header(settings: Settings, today: date) -> str:
+def _kicker(settings: Settings) -> str:
+    """The line above the headline: only what the 'page' settings allow."""
     page = settings.page
     trip = settings.trip
     nights = (trip.return_starts.date() - trip.must_arrive_by.date()).days
     people = trip.travelers
     destination = page.get("destination_label") or trip.destination
     origin = page.get("origin_label")     # never trip.origin: that is the real starting point
-    route = f"{esc(origin)} to {esc(destination)}" if origin else f"To {esc(destination)}"
-    facts = [f"{nights} {'night' if nights == 1 else 'nights'}",
-             f"{people} {'traveler' if people == 1 else 'travelers'}"]
+    facts = [f"{origin} to {destination}" if origin else f"To {destination}"]
     if page.get("show_dates") is True:
-        facts.insert(0, f"{day_text(trip.must_arrive_by.date())} to {day_text(trip.return_starts.date())}")
-    return ('<header class="fb-header">'
-            f'<h1 class="fb-title">{esc(page.get("title") or "FareBoard")}</h1>'
-            f'<p class="fb-route">{route}</p>'
-            f'<p class="fb-facts">{esc(" · ".join(facts))}</p>'
-            f'<p class="fb-updated">Updated {esc(day_text(today))}</p>'
-            "</header>")
+        facts.append(f"{day_text(trip.must_arrive_by.date())} to {day_text(trip.return_starts.date())}")
+    facts.append(f"{nights} {'night' if nights == 1 else 'nights'}")
+    facts.append(f"{people} {'traveler' if people == 1 else 'travelers'}")
+    return f'<p class="fb-kicker fb-mono">{esc(" // ".join(facts))}</p>'
+
+
+def _toggle(friends: bool) -> str:
+    state = "On" if friends else "Off"
+    return ('<label for="fb-friends" class="fb-toggle"><span>Split van costs with a second family'
+            f'<span class="fb-toggle-hint fb-mono">12- and 15-passenger vans only · {state}</span></span>'
+            '<span class="fb-track" aria-hidden="true"><span class="fb-knob"></span></span></label>')
+
+
+def _view(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: date, switch: bool) -> str:
+    """Everything that depends on the friends switch, for one setting of it."""
+    results = _sorted(cost_model.build_all(settings, rows, friends=friends, today=today))
+    best = cost_model.cheapest_complete(results)
+    people = settings.trip.travelers
+    cls = "fb-view-friends" if friends else "fb-view-family"
+    out = [f'<div class="fb-view {cls}">', '<header class="fb-hero">', _kicker(settings)]
+    if best is not None:
+        out.append('<h1 class="fb-headline">Cheapest way there today: '
+                   f'<span class="fb-best-name">{esc(title(best))}.</span></h1>'
+                   f'<p class="fb-best-total">{esc(money(best.total))}</p>'
+                   f'<p class="fb-best-for fb-mono">Door to door, for {people}</p>'
+                   '<ul class="fb-changes fb-mono">'
+                   + _change_text(change_since(settings, rows, best, friends, today, 1), "yesterday")
+                   + _change_text(change_since(settings, rows, best, friends, today, 7), "last week")
+                   + "</ul>")
+        waiting = sum(1 for r in results if r.total is None)
+        if waiting:
+            out.append(f'<p class="fb-caveat"><strong>{waiting} of {len(results)} options '
+                       f'{"is" if waiting == 1 else "are"} still collecting prices,</strong> '
+                       "so a cheaper one may appear.</p>")
+        if best.stale:
+            out.append('<p class="fb-caveat">This total uses a hand-read price older than '
+                       f"{cost_model.STALE_DAYS} days.</p>")
+    else:
+        out.append('<h1 class="fb-headline">Cheapest way there today: '
+                   '<span class="fb-best-name">collecting.</span></h1>'
+                   '<p class="fb-caveat"><strong>No option has every price yet,</strong> '
+                   "so there is no total to show. Nothing here is estimated.</p>")
+    out.append("</header>")
+
+    out.append('<section class="fb-section fb-compare">' + _head(1, "Every way, compared"))
+    if switch:
+        out.append(_toggle(friends))
+    out.append('<ul class="fb-cards">' + "".join(_card(r, best) for r in results) + "</ul></section>")
+
+    out.append('<section class="fb-section fb-breakdown">' + _head(2, "Where each number comes from"))
+    out.extend(_breakdown(r, people, is_open=(best is not None and r is best)) for r in results)
+    out.append("</section>")
+
+    out.append('<section class="fb-section fb-history">' + _head(3, "Price history")
+               + _history(settings, rows, results, friends, today) + "</section></div>")
+    return "".join(out)
 
 
 def _notes(settings: Settings) -> str:
@@ -261,15 +354,17 @@ def _notes(settings: Settings) -> str:
     notes.append("A total is shown only when every part of it is a real price. Nothing is estimated.")
     notes.extend(settings.page.get("notes") or [])
     items = "".join(f"<li>{esc(note)}</li>" for note in notes)
-    return f'<section class="fb-notes"><h2 class="fb-label">Notes</h2><ul>{items}</ul></section>'
+    return (f'<section class="fb-section fb-notes">{_head(4, "Notes")}'
+            f'<ul class="fb-notes-list">{items}</ul></section>')
 
 
 def _how(settings: Settings) -> str:
     steps = "".join(f"<li>{esc(step)}</li>" for step in STEPS)
     code = cost_model.safe_link(settings.page.get("code_url"))
-    link = (f'<p class="fb-code"><a href="{esc(code)}" rel="noopener noreferrer">Read the code</a></p>'
+    link = (f'<p class="fb-code fb-mono"><a href="{esc(code)}" rel="noopener noreferrer">Read the code</a></p>'
             if code else "")
-    return f'<section class="fb-how"><h2 class="fb-label">How it works</h2><ol>{steps}</ol>{link}</section>'
+    return (f'<section class="fb-section fb-how">{_head(5, "How it works")}'
+            f'<ol class="fb-steps">{steps}</ol>{link}</section>')
 
 
 def friends_switch_shown(settings: Settings) -> bool:
@@ -286,17 +381,19 @@ def friends_switch_shown(settings: Settings) -> bool:
 def build_page(settings: Settings, rows: list[dict[str, Any]], today: date | None = None) -> str:
     """The whole page as one block of HTML. Prints nothing."""
     today = today or datetime.now(timezone.utc).date()
-    out = ['<div class="fb" id="fareboard">', _header(settings, today)]
-    if friends_switch_shown(settings):
-        # The switch is off when the page opens: your own family only.
-        out.append(SWITCH_STYLE)
-        out.append('<input type="checkbox" id="fb-friends" class="fb-switch">'
-                   '<label for="fb-friends" class="fb-switch-label">Split the van with a second family</label>')
-        out.append(_view(settings, rows, False, today))
-        out.append(_view(settings, rows, True, today))
+    switch = friends_switch_shown(settings)
+    out = ['<div class="fb" id="fareboard">', STYLE]
+    if switch:
+        # One checkbox, off when the page opens. The stylesheet shows the
+        # family view or the friends view depending on whether it is ticked.
+        out.append('<input type="checkbox" id="fb-friends" class="fb-switch" '
+                   'aria-label="Split van costs with a second family">')
+        out.append(_view(settings, rows, False, today, switch))
+        out.append(_view(settings, rows, True, today, switch))
     else:
-        out.append(_view(settings, rows, False, today))
+        out.append(_view(settings, rows, False, today, switch))
     out.append(_notes(settings))
     out.append(_how(settings))
+    out.append(f'<p class="fb-foot fb-mono">Updated {esc(day_text(today))} · every number links to its source</p>')
     out.append("</div>")
     return "".join(out)
