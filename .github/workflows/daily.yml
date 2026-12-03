@@ -1,6 +1,7 @@
 name: daily prices
 
-# Reads today's prices for the trip and adds them to the price history.
+# Reads today's prices for the trip and adds them to the price history, then
+# rebuilds the page and sends it to the website.
 #
 # The trip itself comes from the TRIP_SETTINGS secret, so the real route and
 # dates never appear in this public repository. Until that secret exists the
@@ -54,6 +55,32 @@ jobs:
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+
+  publish:
+    # Rebuilds the page from the stored prices and sends it to the website.
+    # It runs after "collect", and still runs when collecting failed, so the
+    # page always shows the newest prices that were saved. It is its own job
+    # so the website login and the price feed's key are never held together.
+    # It prints one fixed line: never the site, the page's address or a price.
+    needs: collect
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: python -m fareboard.publish
+        env:
+          PYTHONPATH: src
+          TRIP_SETTINGS: ${{ secrets.TRIP_SETTINGS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WP_SITE_URL: ${{ secrets.WP_SITE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
 
   keep-alive:
     # GitHub switches off a public repository's schedule after 60 days with no

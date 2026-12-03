@@ -112,7 +112,7 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 | `tests/` | Tests; fixtures are made-up data in the real response shape |
 | `.github/workflows/ci.yml` | Tests and a secret scan on every change |
 | `.github/workflows/source-check.yml` | The live check, started by hand |
-| `.github/workflows/daily.yml` | The daily run, on a schedule |
+| `.github/workflows/daily.yml` | The daily run, on a schedule: collect prices, then rebuild and send the page |
 | `.github/workflows/publish.yml` | Builds the page and sends it to the website, started by hand; dry run by default |
 | `.github/workflows/wordpress-check.yml` | A live check that the website login works, started by hand; changes nothing on the site |
 
