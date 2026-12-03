@@ -21,6 +21,7 @@ class FakeSite:
         self.pages = pages or []
         self.calls = []
         self.mangle, self.new_slug, self.new_status = mangle, new_slug, new_status
+        self.stored = None      # what reading a page back returns; None means "the draft just made"
 
     def find(self, slug):
         self.calls.append(("find", slug))
@@ -40,6 +41,12 @@ class FakeSite:
 
     def move_to_trash(self, page_id):
         self.calls.append(("trash", page_id))
+
+    def read_page(self, page_id):
+        self.calls.append(("read", page_id))
+        return self.stored if self.stored is not None else {
+            "id": page_id, "status": "draft", "type": "page", "slug": self.new_slug,
+            "content": {"raw": [c for c in self.calls if c[0] == "create"][-1][3]}}
 
 
 @pytest.fixture
@@ -200,7 +207,7 @@ def test_a_bad_page_address_ending_is_refused(bad):
 def test_a_new_page_given_the_wrong_ending_is_moved_to_the_trash(world, capsys):
     site = FakeSite(new_slug=SLUG + "-2")
     assert publish.run(settings(PAGE), today=TODAY, site=site) == 1
-    assert [c[0] for c in site.calls] == ["find", "create", "trash"] and site.calls[-1] == ("trash", 7)
+    assert [c[0] for c in site.calls] == ["find", "create", "read", "trash"] and site.calls[-1] == ("trash", 7)
     assert "the stray draft was moved to the trash" in world[-1]["reason"]
     only_fixed_lines(capsys)
 
@@ -240,4 +247,26 @@ def test_a_page_is_only_trashed_if_the_answer_is_plainly_the_one_just_made(world
     assert publish.run(settings(PAGE), today=TODAY, site=site) == 1
     assert "trash" not in [c[0] for c in site.calls]
     assert "left in place" in world[-1]["reason"]
+    only_fixed_lines(capsys)
+
+
+@pytest.mark.parametrize("stored", [
+    {"id": 7, "status": "publish", "type": "page", "slug": "home", "content": {"raw": "SENT"}},     # a live page
+    {"id": 7, "status": "draft", "type": "page", "slug": "home", "content": {"raw": "other text"}},  # not our content
+    {"id": 8, "status": "draft", "type": "page", "slug": "home", "content": {"raw": "SENT"}},       # a different page
+    {"id": 7, "status": "draft", "type": "page", "slug": SLUG, "content": {"raw": "SENT"}},         # the wanted address
+    ["not", "a", "page"],
+])
+def test_the_page_is_read_back_before_it_is_trashed(world, capsys, stored):
+    site = FakeSite(new_slug=SLUG + "-2")
+
+    def read_page(page_id):
+        site.calls.append(("read", page_id))
+        sent = [c for c in site.calls if c[0] == "create"][-1][3]
+        if isinstance(stored, dict) and stored["content"]["raw"] == "SENT":
+            return {**stored, "content": {"raw": sent}}
+        return stored
+    site.read_page = read_page
+    assert publish.run(settings(PAGE), today=TODAY, site=site) == 1
+    assert "trash" not in [c[0] for c in site.calls] and "left in place" in world[-1]["reason"]
     only_fixed_lines(capsys)

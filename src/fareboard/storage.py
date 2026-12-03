@@ -167,8 +167,9 @@ def read_trip(trip_label: str) -> list[dict[str, Any]]:
     # can be lower than what is asked for. So the history is read in pages
     # until a page comes back empty. Stopping at the first short page would
     # quietly lose the newest prices once the history outgrew the cap.
-    # Each page asks for rows after the last one already read, by row number.
-    # That way a row saved while reading is never skipped or read twice.
+    # Each page asks for rows after the last one already read, by row number,
+    # so no row is read twice. A row being saved at the very moment of reading
+    # may be picked up by the next run instead.
     rows: list[dict[str, Any]] = []
     last_id = 0
     for _ in range(MAX_PAGES):
@@ -182,7 +183,8 @@ def read_trip(trip_label: str) -> list[dict[str, Any]]:
         if not page:
             return rows
         ids = [row.get("id") for row in page]
-        if not all(isinstance(i, int) and not isinstance(i, bool) for i in ids) or ids != sorted(ids) or ids[0] <= last_id:
+        rising = all(a < b for a, b in zip(ids, ids[1:]))     # strictly: the same row twice is refused too
+        if not all(isinstance(i, int) and not isinstance(i, bool) for i in ids) or not rising or ids[0] <= last_id:
             raise StorageError("The database's answer was out of order.")
         last_id = ids[-1]
         rows.extend(page)

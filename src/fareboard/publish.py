@@ -133,6 +133,9 @@ class Site:
                                                     "status": "draft", "comment_status": "closed",
                                                     "ping_status": "closed"})
 
+    def read_page(self, page_id: int) -> Any:
+        return self._call("GET", f"/{page_id}?context=edit")
+
     def move_to_trash(self, page_id: int) -> None:
         # Used for one thing only: a page this run has just created that the
         # site gave the wrong address. The trash can be emptied or restored by
@@ -183,8 +186,16 @@ def send(site: Any, slug: str, title: str, markup: str) -> str:
                     and isinstance(new_id, int) and not isinstance(new_id, bool) and 0 < new_id < 2**31)
             if ours:
                 try:
-                    site.move_to_trash(new_id)
-                    tidied = "the stray draft was moved to the trash"
+                    # The answer only says what the page is. Before anything is
+                    # trashed, the page with that number is read back and must
+                    # itself be a draft, hold exactly what was sent, and not be
+                    # the page at the wanted address.
+                    stored = site.read_page(new_id)
+                    if (isinstance(stored, dict) and stored.get("id") == new_id and stored.get("status") == "draft"
+                            and stored.get("type") in (None, "page") and stored.get("slug") != slug
+                            and _kept(stored, content)):
+                        site.move_to_trash(new_id)
+                        tidied = "the stray draft was moved to the trash"
                 except PublishError:
                     tidied = "the stray draft could not be moved to the trash"
             raise PublishError("the site gave the new page a different address ending, so something else "

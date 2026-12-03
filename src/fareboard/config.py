@@ -210,6 +210,8 @@ def parse_settings(raw: Any) -> Settings:
     for name, section in (("assumptions", assumptions), ("shared_van", shared_van), ("alerts", alerts)):
         if not isinstance(section, dict):
             raise ConfigError(f"'{name}' must be a set of named values.")
+    if "enabled" in shared_van and not isinstance(shared_van["enabled"], bool):
+        raise ConfigError("'shared_van.enabled' must be true or false.")
     if shared_van.get("enabled") is True:
         extra = shared_van.get("extra_travelers")
         if isinstance(extra, bool) or not isinstance(extra, int) or extra < 1:

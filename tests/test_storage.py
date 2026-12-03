@@ -322,3 +322,9 @@ def test_an_answer_out_of_order_or_repeating_rows_is_refused(monkeypatch):
     monkeypatch.setattr(storage, "_request", lambda *a, **k: next(answers))
     with pytest.raises(storage.StorageError, match="out of order"):
         storage.read_trip("Made-up trip")
+
+
+def test_the_same_row_twice_in_one_answer_is_refused(monkeypatch):
+    monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": 5}, {"id": 5}])
+    with pytest.raises(storage.StorageError, match="out of order"):
+        storage.read_trip("Made-up trip")

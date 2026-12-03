@@ -140,3 +140,11 @@ def test_the_page_address_ending_must_be_one_wordpress_will_not_rewrite(slug, ok
     else:
         with pytest.raises(ConfigError):
             parse_settings(raw)
+
+
+@pytest.mark.parametrize("value", ["true", 1, "yes"])
+def test_shared_van_enabled_must_be_true_or_false(value):
+    raw = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    raw["shared_van"] = {"enabled": value, "extra_travelers": 4}
+    with pytest.raises(ConfigError, match="enabled"):
+        parse_settings(raw)
