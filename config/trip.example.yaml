@@ -107,5 +107,8 @@ alerts:
 #   destination_label: "Denver"       # leave out to use 'destination' above
 #   show_dates: false                 # true shows the arrival and return dates
 #   code_url: "https://github.com/example/fareboard"
+#   # The ending of the page's address on your website. Publishing needs it.
+#   # It lives here, not in the code, so an unlisted page stays unlisted.
+#   slug: "reunion-travel-board"
 #   notes:
 #     - "A plain-text note shown at the bottom of the page."
