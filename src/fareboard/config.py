@@ -100,7 +100,8 @@ def _check_vehicle_sizes(name: str, opt: dict[str, Any]) -> None:
         )
 
 
-PAGE_TEXT_KEYS = ("title", "origin_label", "destination_label", "code_url")
+PAGE_TEXT_KEYS = ("title", "tagline", "site_name", "home_url", "origin_label", "destination_label", "code_url")
+PAGE_NAV_MAX = 6
 PAGE_TEXT_LIMIT = 80
 PAGE_NOTE_LIMIT = 400
 PAGE_NOTES_MAX = 8
@@ -122,8 +123,17 @@ def _check_page(page: Any) -> dict[str, Any]:
         raise ConfigError(
             "'page.slug' must be 3 to 60 lower-case letters, digits or hyphens, starting with a letter or digit."
         )
-    if "show_dates" in page and not isinstance(page["show_dates"], bool):
-        raise ConfigError("'page.show_dates' must be true or false.")
+    for key in ("show_dates", "web_fonts"):
+        if key in page and not isinstance(page[key], bool):
+            raise ConfigError(f"'page.{key}' must be true or false.")
+    nav = page.get("nav", [])
+    if (not isinstance(nav, list) or len(nav) > PAGE_NAV_MAX
+            or not all(isinstance(item, dict) and set(item) == {"label", "url"}
+                       and all(isinstance(v, str) and v.strip() and v.isprintable() for v in item.values())
+                       and len(item["label"]) <= 24 and len(item["url"]) <= 200 for item in nav)):
+        raise ConfigError(
+            f"'page.nav' must be a list of at most {PAGE_NAV_MAX} links, each with a short 'label' and a 'url'."
+        )
     notes = page.get("notes", [])
     if (not isinstance(notes, list) or len(notes) > PAGE_NOTES_MAX
             or not all(isinstance(n, str) and n.strip() and len(n) <= PAGE_NOTE_LIMIT and n.isprintable()

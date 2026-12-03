@@ -227,3 +227,49 @@ def test_the_stylesheet_is_scoped_to_the_page_and_loads_nothing():
     for rule in re.findall(r"(?:^|})\s*([^{}@]+)\{", CSS):
         assert all(part.strip().startswith(("#fareboard", "#fb-friends")) for part in rule.split(",")), rule
     assert "url(" not in CSS and "@import" not in CSS and "<" not in CSS and "expression(" not in CSS
+
+
+BAR = {"site_name": "EXAMPLE_SITE", "home_url": "https://www.example.com/",
+       "nav": [{"label": "Home", "url": "https://www.example.com/#top"},
+               {"label": "About", "url": "https://www.example.com/about"}]}
+
+
+def test_the_top_bar_appears_only_when_set_up():
+    assert 'class="fb-bar' not in page.build_page(settings(), [], TODAY)
+    out = page.build_page(settings(BAR), [], TODAY)
+    assert '<a class="fb-site" href="https://www.example.com/">EXAMPLE_SITE</a>' in out
+    assert '<a href="https://www.example.com/#top">Home</a><a href="https://www.example.com/about">About</a>' in out
+
+
+def test_a_top_bar_link_that_is_not_plain_https_is_left_out():
+    bad = {**BAR, "home_url": "javascript:alert(1)",
+           "nav": [{"label": "Bad", "url": "javascript:alert(1)"}, {"label": "<b>Ok</b>", "url": "https://www.example.com/x"}]}
+    out = page.build_page(settings(bad), [], TODAY)
+    assert "javascript:" not in out and ">Bad<" not in out
+    assert '<span class="fb-site">EXAMPLE_SITE</span>' in out
+    assert "&lt;b&gt;Ok&lt;/b&gt;" in out
+
+
+def test_the_page_names_itself():
+    out = page.build_page(settings({"title": "Reunion travel board", "tagline": "A made-up tagline"}), [], TODAY)
+    assert '<span class="fb-brand-name">Reunion travel board</span>' in out and "A made-up tagline" in out
+    assert '<span class="fb-brand-name">FareBoard</span>' in page.build_page(settings(), [], TODAY)
+
+
+def test_fonts_are_loaded_from_elsewhere_only_when_asked():
+    assert "fonts.googleapis.com" not in page.build_page(settings(), [], TODAY)
+    assert "fonts.googleapis.com" not in page.build_page(settings({"web_fonts": False}), [], TODAY)
+    out = page.build_page(settings({"web_fonts": True}), [], TODAY)
+    assert out.count("<link") == 1 and out.count("fonts.googleapis.com") == 1
+    assert "<script" not in out
+
+
+@pytest.mark.parametrize("bad", [
+    {"web_fonts": "yes"}, {"nav": "Home"}, {"nav": [{"label": "Home"}]},
+    {"nav": [{"label": "Home", "url": "https://www.example.com/", "extra": 1}]},
+    {"nav": [{"label": "x" * 25, "url": "https://www.example.com/"}]},
+    {"nav": [{"label": "Home", "url": "https://www.example.com/"}] * 7}, {"site_name": 5},
+])
+def test_a_bad_top_bar_setting_is_refused(bad):
+    with pytest.raises(ConfigError):
+        settings(bad)
