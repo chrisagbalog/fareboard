@@ -140,7 +140,10 @@ FONTS_LINK = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?'
 # the site is affected.
 THEME_CSS = {
     "divi": ("#main-content h1.main_title,#main-content h1.entry-title{display:none}"
-             "#main-content .container{padding-top:0!important}"
+             # The theme keeps page content in a box narrower than the window and
+             # off to one side. These let the page centre itself in the window.
+             "#main-content .container{padding-top:0!important;width:100%!important;max-width:none!important}"
+             "#main-content #left-area{width:100%!important;padding:0!important;float:none!important}"
              "#main-content .container::before{display:none}"),
 }
 
