@@ -253,6 +253,44 @@ def test_a_long_record_gives_the_real_range_and_never_a_forecast():
         assert word not in record.lower().split()
 
 
+def test_the_record_covers_every_day_since_tracking_began_not_only_the_trend_window():
+    first = TODAY - page.timedelta(days=99)
+    s = settings()
+    for name in s.options:
+        s.options[name]["enabled"] = name == "own_vehicle"
+    out = page.build_page(s, spread(full_rows(), first, 100), TODAY)
+    record = text_of(re.search(r'The record so far:</strong>(.*?)</p>', out).group(1))
+    assert f"tracked for 100 days, since {page.day_text(first)}" in record
+    assert "cheapest complete option on 100 of those 100 days" in record
+
+
+def test_the_record_says_so_when_some_days_had_no_total():
+    first = date(2027, 6, 6)
+    s = settings()
+    for name in s.options:
+        s.options[name]["enabled"] = name == "fly"
+    rows = spread(full_rows(), first, 10)
+    # The made-up bag fee is saved only on the first two days and the last two, and is
+    # withdrawn in between, so the option has no total on the six days in the middle.
+    rows = [r for r in rows if r["cost_item"] != "bag_fees" or r["run_id"] in ("made-up-0", "made-up-1", "made-up-8", "made-up-9")]
+    gone = next(r for r in rows if r["cost_item"] == "bag_fees" and r["run_id"] == "made-up-1")
+    rows.append({**gone, "details": {**gone["details"], "withdrawn": True, "read_on": "2027-06-08"},
+                 "collected_at": "2027-06-08T12:00:00+00:00", "run_id": "made-up-take-back"})
+    record = text_of(re.search(r'The record so far:</strong>(.*?)</p>', page.build_page(s, rows, TODAY)).group(1))
+    assert "it had a total on 4 of the 10 days since Jun 6, 2027" in record
+    assert "tracked for" not in record
+
+
+def test_the_largest_cost_adds_lines_of_one_kind_together():
+    s = settings()
+    for name in s.options:
+        s.options[name]["enabled"] = name == "auto_train"
+    out = page.build_page(s, full_rows(), TODAY)
+    why = text_of(re.search(r'<p class="fb-why">(.*?)</p>', out).group(1))
+    # Made-up fares of 400 out and 420 back are one kind of cost: 820, not 420.
+    assert "Its largest cost is train fares, $820.00 of the" in why
+
+
 def test_a_sparkline_stays_inside_its_box_even_when_the_total_never_moves():
     flat = [(date(2027, 6, n), 500.0) for n in range(1, 9)]
     svg = page.sparkline(flat)

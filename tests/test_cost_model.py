@@ -459,11 +459,88 @@ def test_a_feed_row_cannot_claim_a_later_day_than_it_was_saved():
     assert next(line for line in r.lines if line.label == "Airfare").amount == 1300
 
 
-@pytest.mark.parametrize("price", [True, "1_000", "140", 10**400, None, float("inf")])
-def test_a_price_that_is_not_a_plain_number_is_dropped(price):
-    bad = dict(row("fly", "bag_fees", 140), price=price, run_id="hand-b", collected_at="2027-06-11T10:00:00+00:00")
-    good = dict(row("fly", "bag_fees", 140), run_id="hand-a")
-    assert _bags(good, bad)[0] == [140]
+BAD_PRICES = [True, "1_000", "140", 10**400, None, float("inf"), float("nan"), 0, -5, 100_000, 1e308]
+
+
+@pytest.mark.parametrize("price", BAD_PRICES)
+def test_a_price_that_cannot_be_used_is_never_counted(price):
+    # Saved alongside a good price from another vendor: the good one counts, the bad one never.
+    bad = dict(row("fly", "bag_fees", 140, vendor="Sample Bags"), price=price, run_id="hand-b")
+    good = dict(row("fly", "bag_fees", 150), run_id="hand-a")
+    assert _bags(good, bad)[0] == [150]
+    # By itself it is not a price at all.
+    amounts, missing = _bags(bad)
+    assert amounts == [] and "Checked bags" in missing
+
+
+# ---- Third review findings ----
+
+@pytest.mark.parametrize("price", BAD_PRICES)
+@pytest.mark.parametrize("withdrawn", [None, True])
+def test_a_newer_save_with_a_bad_price_still_replaces_the_old_one(price, withdrawn):
+    """A correction or a withdrawal must not be thrown away for having a bad price.
+
+    If it were, the older figure it was meant to replace would quietly count again.
+    """
+    old = dict(row("fly", "bag_fees", 140), run_id="hand-a", collected_at="2027-06-10T09:00:00+00:00")
+    extra = {} if withdrawn is None else {"withdrawn": withdrawn}
+    newer = dict(row("fly", "bag_fees", 140, **extra), price=price, run_id="hand-b",
+                 collected_at="2027-06-11T10:00:00+00:00")
+    amounts, missing = _bags(old, newer)
+    assert amounts == [], price                 # the old 140 does not live on
+    assert any(m.startswith("Checked bags") for m in missing)
+
+
+def test_an_older_save_with_a_bad_price_does_not_hide_a_newer_good_one():
+    old = dict(row("fly", "bag_fees", 140), price=None, run_id="hand-a", collected_at="2027-06-10T09:00:00+00:00")
+    newer = dict(row("fly", "bag_fees", 150), run_id="hand-b", collected_at="2027-06-11T10:00:00+00:00")
+    assert _bags(old, newer)[0] == [150]
+
+
+def test_a_bad_newest_feed_reading_does_not_bring_back_an_older_fare():
+    rows = [r for r in full_rows() if r["cost_item"] != "airfare"]
+    old = dict(row("fly", "airfare", 1200, vendor="Example Air", read_by="feed"),
+               collected_at="2027-06-13T12:00:00+00:00")
+    bad = dict(row("fly", "airfare", 1200, vendor="Example Air", read_by="feed"), price=None,
+               collected_at="2027-06-14T12:00:00+00:00")
+    r = find(cost_model.build_all(settings_with(), rows + [old, bad], today=TODAY), "fly")
+    assert not r.complete and any(m.startswith("Airfare") for m in r.missing)
+
+
+@pytest.mark.parametrize("read_by", ["feed", "Person", "person ", None])
+def test_a_withdrawn_row_never_counts_whoever_saved_it(read_by):
+    """The withdrawn mark used to be honoured only on rows a person saved."""
+    gone = row("fly", "bag_fees", 5, withdrawn=True)
+    if read_by is None:
+        gone["details"].pop("read_by")
+    else:
+        gone["details"]["read_by"] = read_by
+    amounts, missing = _bags(gone)
+    assert amounts == [] and "Checked bags" in missing
+
+
+@pytest.mark.parametrize("mark", [0, 0.0, "", [], {}, "false", "no"])
+def test_only_a_plain_false_or_nothing_means_not_withdrawn(mark):
+    back = row("fly", "bag_fees", 5, withdrawn=mark)
+    amounts, missing = _bags(back)
+    assert amounts == [] and "Checked bags" in missing
+
+
+def test_a_plain_false_mark_is_an_ordinary_price():
+    assert _bags(row("fly", "bag_fees", 140, withdrawn=False))[0] == [140]
+
+
+def test_usable_rows_never_hands_back_a_marked_row():
+    bad = dict(row("fly", "bag_fees", 140), price="140")
+    kept = cost_model.usable_rows([bad, row("fly", "bag_fees", 150)], LABEL)
+    assert [r["price"] for r in kept] == [150]
+    marked = cost_model.checked_rows([bad], LABEL)
+    assert len(marked) == 1 and marked[0][cost_model.UNUSABLE] and marked[0]["price"] is None
+
+
+@pytest.mark.parametrize("link", ["https://[::ffff:1.2.3.4]/x", "https://www.example.com/a[b]", "https://[www.example.com]/"])
+def test_a_link_with_square_brackets_is_refused(link):
+    assert cost_model.safe_link(link) == "" and cost_model.site_link(link) == ""
 
 
 def test_a_stored_toll_link_shows_only_the_site():
