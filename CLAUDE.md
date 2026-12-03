@@ -246,6 +246,11 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   ending, it moves that one new page to the trash so strays do not pile up;
   it never trashes anything else. It prints one fixed line; why a run
   failed goes to the private notes.
+- **The top of the page says why.** Under the cheapest option it gives the
+  reason the page used, worked out from the totals: how many complete options
+  it beat, how much less it is than the next one, and its largest cost. It
+  also says price is the only thing compared, because there are no figures
+  for travel time or comfort and none may be implied.
 - **A trend line needs 7 days of real totals.** Each day's total is worked
   out from only the rows that existed that day. With fewer days the page
   says "collecting since" and draws nothing.

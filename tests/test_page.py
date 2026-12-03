@@ -42,6 +42,25 @@ def test_shows_the_cheapest_complete_option_and_its_total():
     assert len(re.findall(r'fb-rank fb-mono">\+\$', out)) == len(totals) - 1
 
 
+def test_the_cheapest_option_says_why_it_was_picked():
+    out = page.build_page(settings(), full_rows(), TODAY)
+    why = text_of(re.search(r'<p class="fb-why">(.*?)</p>', out).group(1))
+    totals = sorted(float(t.replace(",", "")) for t in re.findall(r'fb-card-total">\$([\d,.]+)<', out))
+    assert f"lowest total of the {len(totals)} options with every price in" in why
+    # The gap named is the real gap to the runner-up, and the largest cost is a real line.
+    assert f"${totals[1] - totals[0]:,.2f} less than the next cheapest" in why
+    assert "Its largest cost is" in why and "Price is the only thing compared" in why
+
+
+def test_a_lone_complete_option_says_there_is_nothing_to_compare_yet():
+    base = settings()
+    for name in base.options:
+        base.options[name]["enabled"] = name == "fly"
+    out = page.build_page(base, full_rows(), TODAY)
+    assert "the only option with every price in so far" in text_of(out)
+    assert "less than the next cheapest" not in out
+
+
 def test_every_line_names_its_source_with_a_link_and_the_day_it_was_read():
     out = page.build_page(settings(), full_rows(), TODAY)
     lines = re.findall(r'<li class="fb-line">(.*?)</li>', out)

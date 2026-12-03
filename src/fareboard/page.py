@@ -220,6 +220,34 @@ def _card(result: OptionTotal, best: OptionTotal | None) -> str:
             f'<span class="fb-card-side">{side}</span></li>')
 
 
+def _why(best: OptionTotal, results: list[OptionTotal]) -> str:
+    """Why this option is the one named at the top, in words, from the totals alone.
+
+    It gives the reason the page actually used: the lowest complete total. It
+    then says how far ahead it is and what its largest cost is. Nothing here
+    is a judgement about comfort or time, because the page has no figures for
+    those.
+    """
+    complete = [r for r in results if r.total is not None]
+    others = sorted((r for r in complete if r is not best), key=lambda r: (r.total, title(r)))
+    if not others:
+        reason = ("it is the only option with every price in so far, so there is nothing "
+                  "to compare it with yet.")
+    else:
+        gap = round(others[0].total - best.total, 2)
+        reason = f"it has the lowest total of the {len(complete)} options with every price in. "
+        if gap == 0:
+            reason += f"It ties with {title(others[0])}."
+        else:
+            reason += f"It is {money(gap)} less than the next cheapest, {title(others[0])}."
+    out = f'<p class="fb-why"><strong>Why this one:</strong> {esc(reason)}'
+    if best.lines:
+        largest = max(best.lines, key=lambda line: line.amount)
+        out += (f' Its largest cost is {esc(largest.label.split(",")[0].lower())}, '
+                f'{esc(money(largest.amount))} of the {esc(money(best.total))}.')
+    return out + " Price is the only thing compared: not travel time or comfort.</p>"
+
+
 # ---- Price history -----------------------------------------------------------
 
 def first_day(settings: Settings, rows: list[dict[str, Any]], today: date) -> date | None:
@@ -363,7 +391,7 @@ def _view(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: 
                    '<ul class="fb-changes fb-mono">'
                    + _change_text(change_since(settings, rows, best, friends, today, 1), "yesterday")
                    + _change_text(change_since(settings, rows, best, friends, today, 7), "last week")
-                   + "</ul>")
+                   + "</ul>" + _why(best, results))
         waiting = sum(1 for r in results if r.total is None)
         if waiting:
             out.append(f'<p class="fb-caveat"><strong>{waiting} of {len(results)} options '

@@ -48,6 +48,8 @@ font-variant-numeric:tabular-nums}
 #fareboard .fb-changes{display:flex;flex-direction:column;gap:4px;color:var(--soft)}
 #fareboard .fb-down{color:var(--deep);font-weight:600}
 #fareboard .fb-up{color:var(--ink);font-weight:600}
+#fareboard .fb-why{font-size:15px;line-height:1.5;color:var(--mid);max-width:60ch}
+#fareboard .fb-why strong{color:var(--ink)}
 #fareboard .fb-caveat{background:var(--card);border:1px solid var(--rule);padding:12px 14px;font-size:13.5px;
 color:var(--mid)}
 #fareboard .fb-caveat strong{color:var(--ink)}
