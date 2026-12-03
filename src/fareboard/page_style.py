@@ -139,7 +139,7 @@ FONTS_LINK = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?'
 # theme leaves there. They sit in this page's content, so no other page on
 # the site is affected.
 THEME_CSS = {
-    "divi": ("#main-content .entry-title:not(#fareboard *){display:none}"
+    "divi": ("#main-content h1.main_title,#main-content h1.entry-title{display:none}"
              "#main-content .container{padding-top:0!important}"
              "#main-content .container::before{display:none}"),
 }
