@@ -6,7 +6,7 @@ file that fails any check is rejected with a message that says what to fix.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +51,9 @@ class Settings:
     assumptions: dict[str, Any]
     shared_van: dict[str, Any]
     alerts: dict[str, Any]
+    # What the published page may show. Nothing about the trip appears on the
+    # page unless this section says so.
+    page: dict[str, Any] = field(default_factory=dict)
 
     def enabled_options(self) -> list[str]:
         return [name for name, opt in self.options.items() if opt.get("enabled")]
@@ -94,6 +97,34 @@ def _check_vehicle_sizes(name: str, opt: dict[str, Any]) -> None:
             f"Option '{name}' needs 'vehicle_sizes': a list of one or more of "
             f"{', '.join(VEHICLE_SIZES)}, each listed once."
         )
+
+
+PAGE_TEXT_KEYS = ("title", "origin_label", "destination_label", "code_url")
+PAGE_TEXT_LIMIT = 80
+PAGE_NOTE_LIMIT = 400
+PAGE_NOTES_MAX = 8
+
+
+def _check_page(page: Any) -> dict[str, Any]:
+    """The optional 'page' section: short plain text, one yes/no, a few notes."""
+    if not isinstance(page, dict):
+        raise ConfigError("'page' must be a set of named values.")
+    for key in PAGE_TEXT_KEYS:
+        value = page.get(key)
+        if value is not None and (not isinstance(value, str) or not value.strip()
+                                  or len(value) > PAGE_TEXT_LIMIT or not value.isprintable()):
+            raise ConfigError(f"'page.{key}' must be plain text of at most {PAGE_TEXT_LIMIT} characters.")
+    if "show_dates" in page and not isinstance(page["show_dates"], bool):
+        raise ConfigError("'page.show_dates' must be true or false.")
+    notes = page.get("notes", [])
+    if (not isinstance(notes, list) or len(notes) > PAGE_NOTES_MAX
+            or not all(isinstance(n, str) and n.strip() and len(n) <= PAGE_NOTE_LIMIT and n.isprintable()
+                       for n in notes)):
+        raise ConfigError(
+            f"'page.notes' must be a list of at most {PAGE_NOTES_MAX} plain-text notes, "
+            f"each at most {PAGE_NOTE_LIMIT} characters."
+        )
+    return page
 
 
 def parse_settings(raw: Any) -> Settings:
@@ -156,12 +187,15 @@ def parse_settings(raw: Any) -> Settings:
             "'own_vehicle_rate_per_mile' must be a positive number when own_vehicle is enabled."
         )
 
+    page = _check_page(raw.get("page") or {})
+
     return Settings(
         trip=trip,
         options=options,
         assumptions=assumptions,
         shared_van=shared_van,
         alerts=alerts,
+        page=page,
     )
 
 
