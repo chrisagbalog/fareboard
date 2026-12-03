@@ -74,6 +74,10 @@ class Line:
     # The full link as stored. PRIVATE: it can hold the search itself, so the
     # page never shows it. Only the private compare command prints it.
     private_link: str = ""
+    # True for a figure anyone can look up (gas, meals, parking, a mileage
+    # rate, a toll listing). False for a price quoted for this trip. Only trip
+    # prices count as readings when the record of an option is worked out.
+    published: bool = False
 
 
 @dataclass
@@ -342,6 +346,9 @@ def _line(row: dict[str, Any], label: str, today: date, amount: float | None = N
         stale_after=_stale_after(row),
         note=note,
         note_link=safe_link(note_link),
+        # A stored toll figure keeps a short link (above), but it is still a
+        # listing anyone can look up, so it does not count as a reading.
+        published=row.get("trip_option") == "shared",
     )
 
 
@@ -559,7 +566,7 @@ def _tolls(b: _Builder, settings: Settings, shared_cost: bool = False) -> None:
     except ValueError:
         pass
     b.result.lines.append(Line(label="Tolls", amount=round(amount, 2), vendor="Published toll listing",
-                               link=link, read_on=read_on, note=note))
+                               link=link, read_on=read_on, note=note, published=True))
 
 
 def _gas_alone(b: _Builder, settings: Settings) -> str:
@@ -602,6 +609,7 @@ def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, r
         read_on="", note=(f"{_count(miles)} miles at {_rate_money(rate)} a mile. Covers gas and wear, "
                           f"so no gas is added. {extra}").strip(),
         note_link=safe_link(extra_link) if extra else "",
+        published=True,
     ))
 
 

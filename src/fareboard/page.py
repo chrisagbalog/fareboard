@@ -33,6 +33,7 @@ from typing import Any
 from fareboard import cost_model
 from fareboard.config import Settings
 from fareboard.cost_model import Line, OptionTotal
+from fareboard.facts import first_day, rows_as_of
 from fareboard.page_style import FONTS_LINK, STYLE, THEME_CSS
 
 NAMES = {
@@ -99,19 +100,6 @@ def _sorted(results: list[OptionTotal]) -> list[OptionTotal]:
 
 
 # ---- Change since an earlier day -------------------------------------------
-
-def rows_as_of(rows: list[dict[str, Any]], day: date) -> list[dict[str, Any]]:
-    """The rows that had been saved by the end of a given day."""
-    kept = []
-    for row in rows:
-        try:
-            saved = datetime.fromisoformat(str(row.get("collected_at")).replace("Z", "+00:00")).date()
-        except ValueError:
-            continue
-        if saved <= day:
-            kept.append(row)
-    return kept
-
 
 def change_since(settings: Settings, rows: list[dict[str, Any]], result: OptionTotal,
                  friends: bool, today: date, days_back: int) -> float | None:
@@ -249,14 +237,6 @@ def _why(best: OptionTotal, results: list[OptionTotal]) -> str:
 
 
 # ---- Price history -----------------------------------------------------------
-
-def first_day(settings: Settings, rows: list[dict[str, Any]], today: date) -> date | None:
-    """The first day any price for this trip was saved, or None if there are none."""
-    days = []
-    for row in rows_as_of(cost_model.usable_rows(rows, settings.trip.label), today):
-        days.append(datetime.fromisoformat(str(row["collected_at"]).replace("Z", "+00:00")).date())
-    return min(days) if days else None
-
 
 def daily_totals(settings: Settings, rows: list[dict[str, Any]], friends: bool,
                  today: date) -> dict[tuple, list[tuple[date, float]]]:
