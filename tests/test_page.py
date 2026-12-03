@@ -279,7 +279,9 @@ def test_theme_rules_are_added_only_for_a_named_theme():
     plain = page.build_page(settings(), [], TODAY)
     assert plain.count("<style>") == 1 and "#main-content" not in plain
     out = page.build_page(settings({"theme": "divi"}), [], TODAY)
-    assert out.count("<style>") == 2 and ".entry-title:not(#fareboard *){display:none}" in out
+    assert out.count("<style>") == 2 and "#main-content h1.main_title,#main-content h1.entry-title{display:none}" in out
+    # The page's own headline must not carry a class the theme rule hides.
+    assert "main_title" not in out.split("</style>")[-1] and "entry-title" not in out.split("</style>")[-1]
     with pytest.raises(ConfigError):
         settings({"theme": "body{display:none}"})
 
