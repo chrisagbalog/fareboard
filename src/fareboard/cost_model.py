@@ -54,6 +54,9 @@ RATE_UNITS = {"port_parking": "per_day", "gas_price": "per_gallon", "meal_allowa
 # The friends switch only applies to vans that can carry two families.
 SHAREABLE_SIZES = ("15_passenger", "12_passenger")
 TEST_TRIP = "example-trip-check"
+# The start of the note on every line whose cost is split between families.
+# shared_amount() finds those lines by it, so the wording lives in one place.
+SPLIT_NOTE = "Split evenly between"
 
 
 @dataclass(frozen=True)
@@ -417,7 +420,7 @@ class _Builder:
         amount = row["price"]
         if shared_cost and self.split > 1:
             amount = amount / self.split
-            note = (note + " " if note else "") + f"Split evenly between {self.split} families."
+            note = (note + " " if note else "") + f"{SPLIT_NOTE} {self.split} families."
         self.result.lines.append(_line(row, label, self.today, amount, note))
 
     def rate(self, label: str, item: str, quantity: float | None, quantity_text: str,
@@ -434,7 +437,7 @@ class _Builder:
         amount = row["price"] * quantity
         if shared_cost and self.split > 1:
             amount = amount / self.split
-            note = (note + " " if note else "") + f"Split evenly between {self.split} families."
+            note = (note + " " if note else "") + f"{SPLIT_NOTE} {self.split} families."
         # The amount is worked out from the exact quantity; only the text is rounded.
         text = f"{quantity_text}: {_count(quantity)} at {_rate_money(row['price'])}."
         self.result.lines.append(_line(row, label, self.today, amount, f"{text} {note}".strip(), note_link))
@@ -599,7 +602,7 @@ def _tolls(b: _Builder, settings: Settings, shared_cost: bool = False) -> None:
     note = "No tolls on this route." if amount == 0 else "Tolls for the whole trip, from the trip settings."
     if shared_cost and b.split > 1 and amount > 0:
         amount = amount / b.split
-        note += f" Split evenly between {b.split} families."
+        note += f" {SPLIT_NOTE} {b.split} families."
     read_on = ""
     try:
         read_on = date.fromisoformat(str(figure.get("read_on"))).isoformat()
@@ -671,6 +674,18 @@ def build_all(settings: Settings, rows: list[dict[str, Any]], friends: bool = Fa
         else:
             results.append(build_option(settings, rows, option, None, friends, today))
     return results
+
+
+def shared_amount(result: OptionTotal) -> float | None:
+    """This family's share of the costs it splits with the other family, or None.
+
+    The split is even, so this is also what the other family pays toward the
+    same costs. It is None when nothing is split, or when the option has no
+    total yet: part of a sum would read as the whole of it.
+    """
+    if not result.shared_with_friends or result.total is None:
+        return None
+    return round(sum(line.amount for line in result.lines if SPLIT_NOTE in line.note), 2)
 
 
 def cheapest_complete(results: list[OptionTotal]) -> OptionTotal | None:
