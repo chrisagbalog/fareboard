@@ -365,7 +365,7 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
 
     elif option == "own_vehicle":
         miles = _number(_figure(settings, "drive_miles").get("total"))
-        _mileage(b, settings, "Driving (gas and wear)", miles, irs)
+        _mileage(b, settings, "Driving (gas and wear)", miles, irs, extra=_gas_alone(b, settings))
         _tolls(b, settings)
         b.rate("Port parking", "port_parking", days, "Days")
         _meals(b, settings, option)
@@ -406,7 +406,33 @@ def _tolls(b: _Builder, settings: Settings, shared_cost: bool = False) -> None:
                                link=link, read_on=read_on, note=note))
 
 
-def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, rate: float | None) -> None:
+def _gas_alone(b: _Builder, settings: Settings) -> str:
+    """A sentence saying what gas alone would cost for your own vehicle, or "" if it cannot be worked out.
+
+    This is only a note beside the per-mile figure, so the reader can see how
+    much of that figure is gas. It never changes a total. It needs the
+    vehicle's published fuel economy in the settings ('own_vehicle_mpg') and
+    a stored gas price for every region of the drive; with anything missing,
+    nothing is said.
+    """
+    entry = _figure(settings, "own_vehicle_mpg")
+    mpg, link = _number(entry.get("value")), safe_link(entry.get("source_url"))
+    miles = _figure(settings, "drive_miles").get("by_region")
+    if mpg is None or not link or not isinstance(miles, dict) or not miles:
+        return ""
+    total = 0.0
+    for region, region_miles in miles.items():
+        row = cheapest(b.rows, "shared", ("gas_price",), region=region)
+        if row is None or _number(region_miles) is None:
+            return ""
+        total += _number(region_miles) / mpg * row["price"]
+    return (f"On gas alone this drive would cost about ${total:,.2f}, at {mpg:g} mpg (published at {link}) "
+            "and the same published gas prices used for the rentals. The per-mile rate is higher "
+            "because it also counts wear, upkeep and the vehicle's loss of value.")
+
+
+def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, rate: float | None,
+             extra: str = "") -> None:
     """Miles at the published per-mile rate from the settings, which already covers gas and wear."""
     link = safe_link(settings.assumptions.get("own_vehicle_rate_source"))
     if miles is None:
@@ -417,7 +443,8 @@ def _mileage(b: _Builder, settings: Settings, label: str, miles: float | None, r
         return
     b.result.lines.append(Line(
         label=label, amount=round(miles * rate, 2), vendor="Published mileage rate", link=link,
-        read_on="", note=f"{miles:g} miles at {rate:.2f} a mile. Covers gas and wear, so no gas is added.",
+        read_on="", note=(f"{miles:g} miles at {rate:.2f} a mile. Covers gas and wear, so no gas is added. "
+                          f"{extra}").strip(),
     ))
 
 

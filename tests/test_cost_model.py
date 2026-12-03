@@ -289,3 +289,28 @@ def test_a_settings_tolls_figure_that_fails_a_check_is_never_used(bad):
     # Even with a good row in the history, a bad settings figure is not quietly skipped.
     r = find(cost_model.build_all(settings_with(tolls=bad), full_rows(), today=TODAY), "own_vehicle")
     assert not r.complete and any(m.startswith("Tolls") for m in r.missing)
+
+
+def test_gas_alone_is_noted_beside_the_mileage_figure_without_changing_the_total():
+    plain = find(cost_model.build_all(settings_with(), full_rows(), today=TODAY), "own_vehicle")
+    s = settings_with(own_vehicle_mpg={"value": 25, "source_url": "https://maker.example.com/own"})
+    noted = find(cost_model.build_all(s, full_rows(), today=TODAY), "own_vehicle")
+    assert noted.total == plain.total
+    note = next(line for line in noted.lines if line.label == "Driving (gas and wear)").note
+    # 600 miles / 25 mpg x 3.00 + 400 miles / 25 mpg x 3.50
+    assert "On gas alone this drive would cost about $128.00, at 25 mpg" in note
+    assert "On gas alone" not in next(l for l in plain.lines if l.label == "Driving (gas and wear)").note
+
+
+@pytest.mark.parametrize("change", ["no_source", "bad_mpg", "missing_region_price"])
+def test_gas_alone_says_nothing_when_anything_is_missing(change):
+    rows = full_rows()
+    mpg = {"value": 25, "source_url": "https://maker.example.com/own"}
+    if change == "no_source":
+        mpg = {"value": 25}
+    if change == "bad_mpg":
+        mpg = {"value": 0, "source_url": "https://maker.example.com/own"}
+    if change == "missing_region_price":
+        rows = [r for r in rows if r["details"].get("region") != "midwest"]
+    r = find(cost_model.build_all(settings_with(own_vehicle_mpg=mpg), rows, today=TODAY), "own_vehicle")
+    assert all("On gas alone" not in line.note for line in r.lines)

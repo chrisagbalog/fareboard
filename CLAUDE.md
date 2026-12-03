@@ -187,6 +187,11 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 - **"No tolls" is said in the trip settings,** with a link to where it can be
   checked, because the price history refuses a price of zero. With neither a
   settings figure nor a stored row, tolls are missing and there is no total.
+- **Your own vehicle is priced per mile, with gas alone shown as a note.**
+  The published per-mile rate covers gas, wear and loss of value, so no gas
+  line is added. If the settings give the vehicle's published fuel economy
+  (`own_vehicle_mpg`), the line's note also says what gas alone would cost.
+  The note never changes a total.
 - **Every line links to where the price can be booked or checked,** and
   shows when it was read. Hand-read prices older than 14 days are flagged
   stale but still counted. Links are only kept if they are plain https.
