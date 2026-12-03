@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 import yaml
 
-from fareboard import page
+from fareboard import cost_model, page
 from fareboard.config import ConfigError, parse_settings
 from tests.test_cost_model import EXAMPLE, TODAY, full_rows, row, settings_with
 
@@ -289,6 +289,41 @@ def test_the_largest_cost_adds_lines_of_one_kind_together():
     why = text_of(re.search(r'<p class="fb-why">(.*?)</p>', out).group(1))
     # Made-up fares of 400 out and 420 back are one kind of cost: 820, not 420.
     assert "Its largest cost is train fares, $820.00 of the" in why
+
+
+def test_the_friends_view_says_the_total_is_one_familys_share():
+    s = settings(friends=True)
+    out = page.build_page(s, full_rows(), TODAY)
+    family, friends = out.split('<div class="fb-view fb-view-friends">')[0], out.split('<div class="fb-view fb-view-friends">')[1]
+    people = s.trip.travelers
+    # With the switch off every total is for the whole party and nothing mentions a share.
+    assert f"Total for {people}" in family and "family's share" not in text_of(family)
+    # With it on, a shared van's total is labelled as one family's share.
+    assert f"Your family&#x27;s share, for {people}" in friends or f"Your family's share, for {people}" in text_of(friends)
+    assert "The other family pays the same" in text_of(friends)
+
+
+def test_the_other_familys_amount_is_this_familys_share_of_the_split_costs():
+    s = settings(friends=True)
+    results = cost_model.build_all(s, full_rows(), friends=True, today=TODAY)
+    van = next(r for r in results if r.shared_with_friends and r.total is not None)
+    alone = next(r for r in cost_model.build_all(s, full_rows(), friends=False, today=TODAY)
+                 if (r.option, r.vehicle_size) == (van.option, van.vehicle_size))
+    shared = cost_model.shared_amount(van)
+    # Splitting saves what the other family now pays, to within a cent of rounding.
+    assert shared == pytest.approx(alone.total - van.total, abs=0.011) and shared > 0
+    assert f"The other family pays the same {page.money(shared)} toward the van costs" in text_of(page.build_page(s, full_rows(), TODAY))
+
+
+def test_no_share_is_named_when_nothing_is_split_or_there_is_no_total():
+    s = settings(friends=True)
+    results = cost_model.build_all(s, full_rows(), friends=True, today=TODAY)
+    own = next(r for r in results if r.option == "own_vehicle")
+    assert cost_model.shared_amount(own) is None
+    rows = [r for r in full_rows() if r["cost_item"] != "gas_price"]
+    for r in cost_model.build_all(s, rows, friends=True, today=TODAY):
+        if r.shared_with_friends:
+            assert r.total is None and cost_model.shared_amount(r) is None
 
 
 def test_a_sparkline_stays_inside_its_box_even_when_the_total_never_moves():

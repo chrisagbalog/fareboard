@@ -159,6 +159,24 @@ def _note_link(line: Line) -> str:
             f'target="_blank">{esc(name)}</a>.')
 
 
+def _total_label(result: OptionTotal, people: int) -> str:
+    """What a total covers. With the friends switch on it is one family's share, not everyone's."""
+    return f"Your family's share, for {people}" if result.shared_with_friends else f"Total for {people}"
+
+
+def _other_family(result: OptionTotal) -> str:
+    """What the other family pays toward the shared van, so a friend can see their number too.
+
+    Only the shared costs are known. The other family's meals depend on how
+    many of them there are, and are not worked out here.
+    """
+    shared = cost_model.shared_amount(result)
+    if shared is None:
+        return ""
+    return (f" The other family pays the same {esc(money(shared))} toward the van costs. "
+            "Their own meals are not counted here.")
+
+
 def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
     out = [f'<details class="fb-option"{" open" if is_open else ""}>',
            f'<summary><span class="fb-option-row"><span class="fb-option-name">{esc(title(result))}</span> ']
@@ -168,8 +186,8 @@ def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
         out.append('<span class="fb-collecting">Collecting</span>')
     out.append("</span></summary>")
     if result.shared_with_friends:
-        out.append('<p class="fb-flag">Van costs are split evenly between two families. '
-                   "Meals are for your own family.</p>")
+        out.append('<p class="fb-flag">Van costs are split evenly between two families, and this is '
+                   f"your family's share. Meals are for your own family.{_other_family(result)}</p>")
     if result.lines:
         out.append('<ul class="fb-lines">')
         for line in result.lines:
@@ -180,7 +198,7 @@ def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
                        f'<span class="fb-line-amount">{esc(money(line.amount))}</span></li>')
         out.append("</ul>")
     if result.total is not None:
-        out.append(f'<p class="fb-sum"><span>Total for {people}</span>'
+        out.append(f'<p class="fb-sum"><span>{_total_label(result, people)}</span>'
                    f"<span>{esc(money(result.total))}</span></p>")
     if result.missing:
         out.append('<p class="fb-missing-head">Still collecting, so there is no total yet:</p>'
@@ -404,6 +422,18 @@ def _kicker(settings: Settings) -> str:
     return f'<p class="fb-kicker fb-mono">{esc(" // ".join(facts))}</p>'
 
 
+def _best_for(best: OptionTotal, people: int) -> str:
+    return f"Your family's share, for {people}" if best.shared_with_friends else f"Door to door, for {people}"
+
+
+def _share_note(best: OptionTotal) -> str:
+    """Under the headline total, when it is one family's share of a shared van."""
+    if not best.shared_with_friends:
+        return ""
+    return ('<p class="fb-why"><strong>Two families, one van:</strong> the total above is your family\'s '
+            f"share, with the van costs split evenly.{_other_family(best)}</p>")
+
+
 def _toggle(friends: bool) -> str:
     state = "On" if friends else "Off"
     return ('<label for="fb-friends" class="fb-toggle"><span>Split van costs with a second family'
@@ -422,11 +452,11 @@ def _view(settings: Settings, rows: list[dict[str, Any]], friends: bool, today: 
         out.append('<h1 class="fb-headline">Cheapest way there today: '
                    f'<span class="fb-best-name">{esc(title(best))}.</span></h1>'
                    f'<p class="fb-best-total">{esc(money(best.total))}</p>'
-                   f'<p class="fb-best-for fb-mono">Door to door, for {people}</p>'
+                   f'<p class="fb-best-for fb-mono">{esc(_best_for(best, people))}</p>'
                    '<ul class="fb-changes fb-mono">'
                    + _change_text(change_since(settings, rows, best, friends, today, 1), "yesterday")
                    + _change_text(change_since(settings, rows, best, friends, today, 7), "last week")
-                   + "</ul>" + _why(best, results)
+                   + "</ul>" + _share_note(best) + _why(best, results)
                    + _record(best, daily_totals(settings, rows, friends, today, max_days=None)))
         waiting = sum(1 for r in results if r.total is None)
         if waiting:
