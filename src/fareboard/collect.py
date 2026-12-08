@@ -41,8 +41,13 @@ MAX_NAMED_HOTELS = 3
 # Only the cheapest few results of each search are kept, so the history stays
 # small. The cheapest real price is what the cost model needs.
 ROWS_KEPT_PER_SEARCH = 10
-# Hotel rates move slowly, so they are read once a week. 0 = Monday (UTC).
-HOTEL_WEEKDAY = 0
+# Hotel rates move slowly, so they are read once a week: whenever the last
+# hotel search that did not fail is this many days old or more. This used to be
+# "on Mondays", but GitHub can start a scheduled run hours late, and a Monday
+# run that started after midnight UTC skipped the week's search. Counting days
+# since the last search also means a failed search is simply tried again the
+# next day.
+HOTEL_EVERY_DAYS = 7
 
 OK, NO_DATA, FAULT = "ok", "no data", "fault"
 
@@ -296,6 +301,19 @@ def keep_valid(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
     return good, dropped
 
 
+def weekly_hotels_due(today: date) -> tuple[bool, str]:
+    """Whether the weekly hotel search is due, and why not when it is not."""
+    try:
+        latest = storage.latest_search_times(days=HOTEL_EVERY_DAYS * 2).get("hotels")
+    except storage.StorageError:
+        # Without the notes there is no telling when hotels were last read.
+        # Saving would most likely fail too, so no search is spent on it.
+        return False, "the weekly hotel search was skipped: the run notes could not be read"
+    if latest is None or (today - latest.date()).days >= HOTEL_EVERY_DAYS:
+        return True, ""
+    return False, ""
+
+
 def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = None) -> int:
     today = today or datetime.now(timezone.utc).date()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -303,11 +321,12 @@ def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = No
     budget = Budget()
 
     jobs: list[tuple[str, Any]] = []
+    run_reason = ""
     if settings.options.get("fly", {}).get("enabled"):
         jobs.append(("flights", collect_flights))
-        hotels_due = hotels_mode == "always" or (
-            hotels_mode == "weekly" and today.weekday() == HOTEL_WEEKDAY
-        )
+        hotels_due = hotels_mode == "always"
+        if hotels_mode == "weekly":
+            hotels_due, run_reason = weekly_hotels_due(today)
         if hotels_due:
             jobs.append(("hotels", collect_hotels))
             if named_hotels(settings):
@@ -349,7 +368,7 @@ def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = No
             "source": "run",
             "status": FAULT if faults else OK,
             "prices_read": sum(note["prices_read"] for note in notes),
-            "reason": f"{budget.used} searches used",
+            "reason": "; ".join(part for part in (f"{budget.used} searches used", run_reason) if part),
         }
     )
     try:
@@ -374,6 +393,13 @@ def main(argv: list[str] | None = None) -> int:
         default="weekly",
         help="When to read hotel rates. Default: once a week.",
     )
+    parser.add_argument(
+        "--skip-if-ran-within-hours",
+        type=float,
+        default=0,
+        metavar="HOURS",
+        help="Stand down if a run finished within this many hours. Used by the backup start. Default: 0, never skip.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -385,7 +411,31 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
+def ran_recently(hours: float) -> bool:
+    """Whether a run finished without a fault within the last `hours` hours.
+
+    The schedule has two starts a day, because GitHub can start a scheduled
+    run hours late or not at all. Whichever start comes second stands down,
+    so a normal day still costs only one run's worth of searches. If the
+    notes cannot be read, the run goes ahead: missing a day is worse.
+    """
+    if hours <= 0:
+        return False
+    try:
+        latest = storage.latest_search_times(days=2).get("run")
+    except storage.StorageError:
+        return False
+    return latest is not None and datetime.now(timezone.utc) - latest < timedelta(hours=hours)
+
+
 def _main(args: argparse.Namespace) -> int:
+    if not 0 <= args.skip_if_ran_within_hours <= 48:
+        say("error", "Daily run", "--skip-if-ran-within-hours must be from 0 to 48.")
+        return 1
+    if ran_recently(args.skip_if_ran_within_hours):
+        # A fixed line, the same on every day it happens.
+        say("notice", "Daily run", "Today's run already happened. Nothing was searched.")
+        return 0
     try:
         settings = read_settings(args.config)
         if settings is None:

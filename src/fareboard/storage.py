@@ -15,6 +15,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fareboard.collectors.flights import open_without_redirects
@@ -148,6 +149,40 @@ def save_notes(notes: list[dict[str, Any]]) -> None:
             if not note.get(name):
                 raise StorageError(f"A run note is missing '{name}'.")
     _request("POST", "", notes, table=NOTES_TABLE)
+
+
+def latest_search_times(days: int = 14) -> dict[str, datetime]:
+    """When each source last ran without a fault, from the private run notes.
+
+    Used to decide whether the weekly hotel search is due and whether a backup
+    start should stand down because the day's run already happened. Only the
+    last `days` days are read. A note with a time that cannot be read is skipped.
+    """
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    query = "?" + urllib.parse.urlencode(
+        {
+            "select": "source,status,noted_at",
+            "noted_at": f"gte.{since}",
+            "status": "neq.fault",
+            "order": "noted_at.desc",
+            "limit": "500",
+        }
+    )
+    notes = _request("GET", query, table=NOTES_TABLE)
+    latest: dict[str, datetime] = {}
+    for note in notes if isinstance(notes, list) else []:
+        if not isinstance(note, dict) or not isinstance(note.get("source"), str):
+            continue
+        try:
+            when = datetime.fromisoformat(str(note.get("noted_at")))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            continue
+        source = note["source"]
+        if source not in latest or when > latest[source]:
+            latest[source] = when
+    return latest
 
 
 def read_run(run_id: str) -> list[dict[str, Any]]:

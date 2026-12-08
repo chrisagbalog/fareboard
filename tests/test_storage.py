@@ -336,3 +336,30 @@ def test_the_same_row_twice_in_one_answer_is_refused(monkeypatch):
     monkeypatch.setattr(storage, "_request", lambda *a, **k: [{"id": 5}, {"id": 5}])
     with pytest.raises(storage.StorageError, match="out of order"):
         storage.read_trip("Made-up trip")
+
+
+
+def test_latest_search_times_reads_good_runs_from_the_notes(env, monkeypatch):
+    seen = {}
+    answer = [
+        {"source": "hotels", "status": "ok", "noted_at": "2026-12-07T23:53:53.42573+00:00"},
+        {"source": "hotels", "status": "no data", "noted_at": "2026-12-01T15:59:46+00:00"},
+        {"source": "run", "status": "ok", "noted_at": "2026-12-07T23:53:53+00:00"},
+        {"source": "run", "status": "ok", "noted_at": "not a time"},
+        {"source": "run", "status": "ok", "noted_at": "2026-12-08T01:00:00"},
+        {"source": 7, "status": "ok", "noted_at": "2026-12-08T01:00:00+00:00"},
+        "junk",
+    ]
+
+    def fake(request, timeout):
+        seen["url"] = request.full_url
+        seen["method"] = request.get_method()
+        return FakeResponse(json.dumps(answer).encode())
+
+    monkeypatch.setattr(storage, "open_without_redirects", fake)
+    latest = storage.latest_search_times(days=14)
+    assert seen["method"] == "GET" and "/rest/v1/run_notes?" in seen["url"]
+    assert "status=neq.fault" in seen["url"]
+    assert latest["hotels"].isoformat() == "2026-12-07T23:53:53.425730+00:00"
+    assert latest["run"].isoformat() == "2026-12-07T23:53:53+00:00"
+    assert set(latest) == {"hotels", "run"}

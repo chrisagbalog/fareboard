@@ -64,7 +64,7 @@ anything.
   data, rewriting history, or changing repository settings.
 - **Spending:** the price feed's free plan allows 250 searches a month. The
   daily run uses one flight search per home airport each day (at most 4
-  airports), and once a week one hotel search plus one for each hotel named in
+  airports; a second start of the day stands down), and once a week one hotel search plus one for each hotel named in
   `hotel_names` (up to 3). It is capped at 8 searches a run. The live source
   check costs three searches and is started by hand only. Do not add anything
   that runs searches on a push or a pull request.
@@ -184,6 +184,12 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   database caps how many rows one answer may hold, and stopping early would
   quietly drop the newest prices. If the history cannot be read in full the
   run fails; it never builds a page from part of it.
+- **The schedule has two starts a day, and hotels go by days, not weekdays.**
+  GitHub can start a scheduled run many hours late. The second start of the
+  day stands down if a run finished in the last 10 hours, so it costs nothing
+  on a normal day. The weekly hotel search runs when the last one that did not
+  fail is 7 or more days old, read from the private run notes, so a late start
+  cannot skip it and a failed search is tried again the next day.
 - **"No prices today" is not a failure.** A feed that answers with nothing
   (for example, fares not on sale yet) is recorded in the private notes and
   the run still passes. A feed that cannot be read at all fails the run, so
