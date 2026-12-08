@@ -12,9 +12,14 @@ name: daily prices
 # did is saved as private notes in the database.
 on:
   schedule:
-    # Every day at 10:23 UTC. The odd minute
-    # is on purpose: GitHub delays jobs that all start on the hour.
+    # Two starts a day, at 10:23 and 22:23 UTC. GitHub does not promise when a
+    # scheduled run starts: in the first week of December runs started up to
+    # 13 hours late. Whichever start comes second sees that the day's run
+    # already happened and stands down without a search, so a normal day
+    # costs one run's worth of searches. The odd minute is on purpose:
+    # GitHub delays jobs that all start on the hour.
     - cron: "23 10 * * *"
+    - cron: "23 22 * * *"
   workflow_dispatch:
     inputs:
       hotels:
@@ -45,12 +50,15 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
-      - run: python -m fareboard.collect --hotels "$HOTELS"
+      - run: python -m fareboard.collect --hotels "$HOTELS" --skip-if-ran-within-hours "$SKIP_HOURS"
         env:
           PYTHONPATH: src
-          # Passed as a variable, never pasted into the command, so the choice
+          # Passed as variables, never pasted into the command, so the choice
           # cannot be used to run something else.
           HOTELS: ${{ inputs.hotels || 'weekly' }}
+          # Scheduled starts stand down if a run finished in the last 10
+          # hours. A start by hand always runs.
+          SKIP_HOURS: ${{ github.event_name == 'schedule' && '10' || '0' }}
           TRIP_SETTINGS: ${{ secrets.TRIP_SETTINGS }}
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
