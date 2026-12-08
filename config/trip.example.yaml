@@ -47,6 +47,10 @@ assumptions:
   own_vehicle_rate_per_mile: 0.76
   own_vehicle_rate_source: "https://www.irs.gov/tax-professionals/standard-mileage-rates"
   hotel_min_stars: 3
+  # Optional. The lowest guest rating, out of 5, a hotel may have and still
+  # count. With this set, a hotel with no rating on record does not count.
+  # The page then shows the cheapest hotel at or above both bars.
+  hotel_min_rating: 4.0
   # The hotel feed prices one room for the guests listed. A group that needs
   # two rooms needs two searches, which is not built yet.
   hotel_rooms: 1

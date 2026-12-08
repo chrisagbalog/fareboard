@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from fareboard import compare, cost_model
-from fareboard.config import parse_settings
+from fareboard.config import ConfigError, parse_settings
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config" / "trip.example.yaml"
 TODAY = date(2027, 6, 15)
@@ -40,6 +40,9 @@ _ids = iter(range(1, 10_000))
 def row(option, item, price, vendor="Example Vendor", read_by="person", read_on="2027-06-10",
         trip=LABEL, travelers=4, url="https://vendor.example.com/book", **details):
     d = {"trip": trip, **details}
+    if item == "hotel_stay":
+        # A made-up hotel is good enough to count unless a test says otherwise.
+        d = {"stars": 3, "rating": 4.3, **d}
     if read_by == "person":
         d.update(read_by="person", read_on=read_on)
     return {
@@ -579,3 +582,70 @@ def test_the_gas_alone_note_carries_no_web_address():
     line = next(l for l in r.lines if l.label == "Driving (gas and wear)")
     assert "On gas alone" in line.note and "http" not in line.note
     assert line.note_link == "https://maker.example.com/own"
+
+
+# ---- The bar for a hotel worth counting ----
+
+def _hotel_rows(*hotels):
+    return [r for r in full_rows() if r["cost_item"] != "hotel_stay"] + [
+        row("fly", "hotel_stay", price, vendor=name, read_by="feed", check_in="2028-03-11", **extra)
+        for name, price, extra in hotels]
+
+
+def _hotel_line(rows, **assumptions):
+    r = find(cost_model.build_all(settings_with(**assumptions), rows, today=TODAY), "fly")
+    return next((line for line in r.lines if line.label == "Hotel night"), None), r.missing
+
+
+def test_the_cheapest_hotel_is_the_cheapest_one_at_or_above_the_bar():
+    rows = _hotel_rows(("Sample Motel", 90, {"stars": 3, "rating": 3.6}),
+                       ("Example Inn", 150, {"stars": 3, "rating": 4.2}),
+                       ("Example Grand", 210, {"stars": 4, "rating": 4.6}))
+    line, _ = _hotel_line(rows)                    # the example settings ask for 3 stars and 4.0
+    assert line.vendor == "Example Inn" and line.amount == 150
+    assert line.note.startswith("3-star hotel, guest rating 4.2 of 5.")
+    assert "at or above 3 stars and a guest rating of 4.0" in line.note
+    # With a lower bar the cheaper hotel counts.
+    line, _ = _hotel_line(rows, hotel_min_rating=3.5)
+    assert line.vendor == "Sample Motel" and line.amount == 90
+
+
+def test_a_hotel_exactly_on_the_bar_counts():
+    line, _ = _hotel_line(_hotel_rows(("Example Inn", 150, {"rating": 4.0})))
+    assert line.amount == 150
+
+
+@pytest.mark.parametrize("rating", [None, "4.5", True, 9, -1, float("nan")])
+def test_a_hotel_with_no_usable_rating_does_not_count_when_a_rating_is_asked_for(rating):
+    line, missing = _hotel_line(_hotel_rows(("Sample Motel", 90, {"rating": rating})))
+    assert line is None
+    assert "Hotel night (no hotel in the latest search met your bar of 3 stars and a guest rating of 4.0)" in missing
+
+
+def test_a_hotel_with_too_few_stars_on_record_does_not_count():
+    line, missing = _hotel_line(_hotel_rows(("Sample Motel", 90, {"stars": 2, "rating": 4.8})))
+    assert line is None and any(m.startswith("Hotel night (no hotel") for m in missing)
+
+
+def test_with_no_bar_set_every_hotel_counts_and_no_bar_is_named():
+    s = settings_with()
+    s.assumptions.pop("hotel_min_rating")
+    s.assumptions.pop("hotel_min_stars")
+    r = find(cost_model.build_all(s, _hotel_rows(("Sample Motel", 90, {"stars": None, "rating": None})), today=TODAY), "fly")
+    line = next(line for line in r.lines if line.label == "Hotel night")
+    assert line.amount == 90 and "bar" not in line.note and "at or above" not in line.note
+
+
+def test_the_bar_applies_to_every_option_that_needs_a_hotel():
+    rows = _hotel_rows(("Sample Motel", 90, {"rating": 3.0}))
+    for r in cost_model.build_all(settings_with(), rows, today=TODAY):
+        if r.option in ("fly", "auto_train", "rental_van_one_way"):
+            assert not r.complete and any(m.startswith("Hotel night (no hotel") for m in r.missing), r.option
+
+
+@pytest.mark.parametrize("bad", [0, -1, 5.5, "4", True])
+def test_a_rating_bar_that_makes_no_sense_is_refused(bad):
+    raw = yaml.safe_load(EXAMPLE.read_text())
+    raw["assumptions"]["hotel_min_rating"] = bad
+    with pytest.raises(ConfigError, match="hotel_min_rating"):
+        parse_settings(raw)

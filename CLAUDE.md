@@ -143,6 +143,14 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   stay total is the feed's own figure; it is never worked out from a nightly
   rate. A hotel night is filed under the `fly` option and reused by any other
   option that stays the same night.
+- **The hotel counted is the cheapest good one, and "good" is the owner's
+  bar.** `hotel_min_stars` and `hotel_min_rating` in the trip settings set
+  it. The feed's own search applies the stars; the cost model applies the
+  guest rating, and turns away a hotel with no rating on record, because
+  nothing shows it is good. The bar is applied when adding up, not when
+  collecting, so every hotel price is still stored and the bar can change
+  without losing history. The line says the hotel's stars and rating and the
+  bar it met. If no hotel meets it, the option has no total and says why.
 - **A hotel tracked by name is never swapped for another.** A search by name
   also returns nearby hotels, so the match is strict: the feed's name must be
   the name asked for, or all of its words must be whole words of the name
