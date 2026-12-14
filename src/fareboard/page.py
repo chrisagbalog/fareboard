@@ -159,6 +159,21 @@ def _note_link(line: Line) -> str:
             f'target="_blank">{esc(name)}</a>.')
 
 
+def _others(line: Line) -> str:
+    """Other choices listed beside a line (the next good hotels), each linked to its own page."""
+    if not line.others:
+        return ""
+    items = []
+    for name, amount, link in line.others:
+        text = esc(name)
+        safe = cost_model.safe_link(link)
+        if safe:
+            text = f'<a href="{esc(safe)}" rel="noopener noreferrer nofollow" target="_blank">{text}</a>'
+        items.append(f"{text} {esc(money(amount))}")
+    joined = " \u00b7 ".join(items)
+    return f'<span class="fb-line-note">Also good: {joined}.</span>'
+
+
 def _total_label(result: OptionTotal, people: int) -> str:
     """What a total covers. With the friends switch on it is one family's share, not everyone's."""
     return f"Your family's share, for {people}" if result.shared_with_friends else f"Total for {people}"
@@ -193,7 +208,7 @@ def _breakdown(result: OptionTotal, people: int, is_open: bool) -> str:
         for line in result.lines:
             note = f'<span class="fb-line-note">{esc(line.note)}{_note_link(line)}</span>' if line.note else ""
             out.append('<li class="fb-line"><span class="fb-line-main">'
-                       f'<span class="fb-line-label">{esc(line.label)}</span>{note}'
+                       f'<span class="fb-line-label">{esc(line.label)}</span>{note}{_others(line)}'
                        f'<span class="fb-line-source">{_source(line)}</span></span>'
                        f'<span class="fb-line-amount">{esc(money(line.amount))}</span></li>')
         out.append("</ul>")

@@ -10,7 +10,7 @@ a plain https address; text from a feed or a file is never trusted as a link.
 
 The cost items each option needs:
 
-  fly                    airfare, hotel_stay, bag_fees, home airport parking
+  fly                    airfare, hotel_stay, checked bags, home airport parking
                          or ride (airport_parking / airport_ride),
                          airport_transfer, meals
   auto_train             coach_fares and vehicle_fee for each leg, hotel_stay,
@@ -23,7 +23,16 @@ The cost items each option needs:
 
 Published figures used by several options are filed under 'shared':
 port_parking (per_day), gas_price (per_gallon, one row per region),
-meal_allowance (per_person_day) and tolls (total).
+meal_allowance (per_person_day), bag_fee (per_bag, one row per airline, saved
+under the airline name the flight feed uses) and tolls (total).
+
+Checked bags: with 'checked_bags_per_traveler' in the settings, each fare is
+priced with its own airline's published bag fee, and the cheapest fare plus
+bags wins. Without it, a 'bag_fees' total quoted for the trip is used.
+
+Meals: an option listed in 'meal_budget' uses that flat amount, set by the
+owner and labelled as theirs. Otherwise meals are the published daily
+allowance times the days in 'meal_days'.
 
 Tolls can instead be set in the trip settings, with a source link. That is
 the only way to say a route has none: the price history refuses a price of
@@ -50,7 +59,10 @@ FEED_LIMITS_DEFAULT = (10, 21)
 # How many people each rental size carries. The smallest common minivan is used.
 SEATS = {"15_passenger": 15, "12_passenger": 12, "minivan": 7}
 # The unit a stored figure must carry to be used as a rate.
-RATE_UNITS = {"port_parking": "per_day", "gas_price": "per_gallon", "meal_allowance": "per_person_day"}
+RATE_UNITS = {"port_parking": "per_day", "gas_price": "per_gallon", "meal_allowance": "per_person_day",
+              "bag_fee": "per_bag"}
+# How many other good hotels are listed beside the one counted in a total.
+OTHER_HOTELS = 2
 # The friends switch only applies to vans that can carry two families.
 SHAREABLE_SIZES = ("15_passenger", "12_passenger")
 TEST_TRIP = "example-trip-check"
@@ -81,6 +93,9 @@ class Line:
     # rate, a toll listing). False for a price quoted for this trip. Only trip
     # prices count as readings when the record of an option is worked out.
     published: bool = False
+    # Other choices shown beside this line, cheapest first: (name, amount, link).
+    # They never change a total. Used for the next cheapest good hotels.
+    others: tuple[tuple[str, float, str], ...] = ()
 
 
 @dataclass
@@ -338,10 +353,10 @@ def _hand_key(row: dict[str, Any]) -> tuple:
     return (row.get("cost_item"), vendor, d.get("vehicle_size"), d.get("leg"), d.get("region"))
 
 
-def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], today: date | None = None,
-             travelers: int | None = None, keep: Callable[[dict[str, Any]], bool] | None = None,
-             **want: Any) -> dict[str, Any] | None:
-    """The cheapest current price for an item, or None.
+def current_prices(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], today: date | None = None,
+                   travelers: int | None = None, keep: Callable[[dict[str, Any]], bool] | None = None,
+                   **want: Any) -> list[dict[str, Any]]:
+    """Every current price for an item, cheapest first.
 
     'travelers', when given, keeps only prices quoted for that many people, so
     a fare for one person can never stand in for the whole party's. 'unit' in
@@ -361,9 +376,15 @@ def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], to
     candidates = [r for r in candidates if safe_link(r.get("source_url"))]
     if keep is not None:
         candidates = [r for r in candidates if keep(r)]
-    if not candidates:
-        return None
-    return min(candidates, key=lambda r: (r["price"], str(r.get("vendor"))))
+    return sorted(candidates, key=lambda r: (r["price"], str(r.get("vendor"))))
+
+
+def cheapest(rows: list[dict[str, Any]], option: str, items: tuple[str, ...], today: date | None = None,
+             travelers: int | None = None, keep: Callable[[dict[str, Any]], bool] | None = None,
+             **want: Any) -> dict[str, Any] | None:
+    """The cheapest current price for an item, or None. See current_prices()."""
+    found = current_prices(rows, option, items, today=today, travelers=travelers, keep=keep, **want)
+    return found[0] if found else None
 
 
 def _stale_after(row: dict[str, Any]) -> int:
@@ -376,7 +397,8 @@ def _is_stale(row: dict[str, Any], today: date) -> bool:
 
 
 def _line(row: dict[str, Any], label: str, today: date, amount: float | None = None, note: str = "",
-          note_link: str = "") -> Line:
+          note_link: str = "", link: str | None = None,
+          others: tuple[tuple[str, float, str], ...] = ()) -> Line:
     day = _read_day(row)
     # A published figure (gas, meals, parking) links to its page in full. A
     # price for this trip links only to the vendor's site: see site_link().
@@ -386,7 +408,8 @@ def _line(row: dict[str, Any], label: str, today: date, amount: float | None = N
         label=label,
         amount=round(row["price"] if amount is None else amount, 2),
         vendor=str(row.get("vendor", "")),
-        link=safe_link(row.get("source_url")) if published else site_link(row.get("source_url")),
+        link=(safe_link(link) if link is not None
+              else safe_link(row.get("source_url")) if published else site_link(row.get("source_url"))),
         private_link=safe_link(row.get("source_url")),
         read_on=day.isoformat() if day else "",
         stale=_is_stale(row, today),
@@ -396,6 +419,7 @@ def _line(row: dict[str, Any], label: str, today: date, amount: float | None = N
         # A stored toll figure keeps a short link (above), but it is still a
         # listing anyone can look up, so it does not count as a reading.
         published=row.get("trip_option") == "shared",
+        others=others,
     )
 
 
@@ -503,13 +527,32 @@ def meets_hotel_bar(row: dict[str, Any], stars: int | None, rating: float | None
     return True
 
 
+def hotel_page(row: dict[str, Any]) -> str:
+    """The hotel's own page, without the part after '?', or "" if there is none.
+
+    A hotel's own page says nothing about who is travelling or when, so the
+    public page can link it. The part after '?' is dropped: on a hotel link
+    it is only tracking codes. The search link, which holds the dates and the
+    party, stays private.
+    """
+    link = safe_link(_details(row).get("hotel_url"))
+    if not link:
+        return ""
+    parts = urllib.parse.urlsplit(link)
+    return safe_link(urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")))
+
+
 def _hotel(b: "_Builder", settings: Settings, option: str, note: str = "") -> None:
-    """Add the cheapest hotel night that meets the owner's bar, or say what is missing."""
+    """Add the cheapest hotel night that meets the owner's bar, or say what is missing.
+
+    The next cheapest good hotels are listed beside it, so there is a choice.
+    """
     stars, rating = hotel_bar(settings)
     want = {"check_in": hotel_check_in(settings, option)}
     party = b.travelers
-    row = cheapest(b.rows, "fly", ("hotel_stay",), today=b.today, travelers=party, unit=(None, "total"),
-                   keep=lambda r: meets_hotel_bar(r, stars, rating), **want)
+    found = current_prices(b.rows, "fly", ("hotel_stay",), today=b.today, travelers=party, unit=(None, "total"),
+                           keep=lambda r: meets_hotel_bar(r, stars, rating), **want)
+    row = found[0] if found else None
     bar = _bar_text(stars, rating)
     if row is None:
         any_for_party = cheapest(b.rows, "fly", ("hotel_stay",), today=b.today, travelers=party,
@@ -532,7 +575,20 @@ def _hotel(b: "_Builder", settings: Settings, option: str, note: str = "") -> No
     text = (", ".join(about).capitalize() + ".") if about else ""
     if bar:
         text = f"{text} The cheapest found at or above {bar}.".strip()
-    b.result.lines.append(_line(row, "Hotel night", b.today, None, f"{text} {note}".strip()))
+    others: list[tuple[str, float, str]] = []
+    seen = {" ".join(str(row.get("vendor", "")).lower().split())}
+    for other in found[1:]:
+        name = " ".join(str(other.get("vendor", "")).lower().split())
+        if name in seen:
+            continue
+        seen.add(name)
+        others.append((str(other.get("vendor", "")), round(other["price"], 2), hotel_page(other)))
+        if len(others) == OTHER_HOTELS:
+            break
+    own_page = hotel_page(row)
+    b.result.lines.append(_line(row, "Hotel night", b.today, None,
+                                f"{text} {note}".strip(),
+                                link=own_page or None, others=tuple(others)))
 
 
 def hotel_check_in(settings: Settings, option: str) -> str:
@@ -551,10 +607,26 @@ def meal_days(settings: Settings, option: str) -> float | None:
     return _number(_figure(settings, "meal_days").get(option))
 
 
+def meal_budget(settings: Settings, option: str) -> float | None:
+    """A flat meal amount the owner set for an option, or None."""
+    value = _number(_figure(settings, "meal_budget").get(option))
+    return value if value is not None and value < PRICE_LIMIT else None
+
+
 def _meals(b: _Builder, settings: Settings, option: str) -> None:
+    budget = meal_budget(settings, option)
+    if budget is not None:
+        # The owner's own figure, not a published rate, and labelled as such.
+        b.result.lines.append(Line(
+            label="Meals", amount=round(budget, 2), vendor="Your own meal budget", link="", read_on="",
+            note="A flat amount you set for meals on the way there and back, for your own family. "
+                 "It is your figure, not a published rate.",
+            published=True))
+        return
     days = meal_days(settings, option)
-    people_days = None if days is None else days * settings.trip.travelers
-    b.rate("Meals", "meal_allowance", people_days, "Traveler-days",
+    people = settings.trip.travelers
+    people_days = None if days is None else days * people
+    b.rate("Meals", "meal_allowance", people_days, f"{people} travelers \u00d7 {_count(days or 0)} days",
            note="Published daily meal allowance; your own family only.")
 
 
@@ -577,6 +649,100 @@ def _gas(b: _Builder, settings: Settings, size: str) -> None:
         gallons = None if _number(region_miles) is None else _number(region_miles) / mpg
         b.rate(f"Gas, {region.replace('_', ' ').title()}", "gas_price", gallons, "Gallons", shared_cost=True,
                note=f"{_count(_number(region_miles))} miles at {mpg:g} mpg.", note_link=mpg_link, region=region)
+
+
+def bags_per_traveler(settings: Settings) -> int | None:
+    """Checked bags per traveler from the settings (0 to 3), or None if not set."""
+    value = settings.assumptions.get("checked_bags_per_traveler")
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 3:
+        return None
+    return value
+
+
+def flight_link(row: dict[str, Any]) -> str:
+    """The exact flight search on Google Flights, or the vendor's front page if the link is anything else.
+
+    The owner chose (Dec 2026) to link the exact search for airfare, so a
+    reader lands on the fare itself and can book it. That link shows the
+    airports, the dates and the number of travelers.
+    """
+    link = safe_link(row.get("source_url"))
+    if link.startswith("https://www.google.com/travel/flights"):
+        return link
+    return site_link(row.get("source_url"))
+
+
+def _airline_key(name: Any) -> str:
+    return " ".join(str(name or "").lower().split())
+
+
+def _flight_count(row: dict[str, Any]) -> int:
+    """Flights a fare covers: two for a round trip, one otherwise."""
+    return 2 if "round" in str(_details(row).get("trip_type", "")).lower() else 1
+
+
+def _flight_note(row: dict[str, Any]) -> str:
+    d = _details(row)
+    numbers = d.get("flight_numbers")
+    parts = []
+    if d.get("nonstop") is True:
+        parts.append("Nonstop")
+    if isinstance(d.get("origin"), str) and isinstance(d.get("destination"), str):
+        parts.append(f"{d['origin']} to {d['destination']}")
+    text = ", ".join(parts)
+    if isinstance(numbers, list) and numbers and all(isinstance(n, str) for n in numbers):
+        text += f"{'; ' if text else ''}flight {', '.join(numbers)}"
+    departs = d.get("departs")
+    if isinstance(departs, str) and " " in departs:
+        text += f", departs {departs.split(' ', 1)[1]}"
+    if text:
+        text += "."
+    if _flight_count(row) == 2:
+        text += " Round trip for the whole party."
+    return text.strip()
+
+
+def _fare_and_bags(b: _Builder, settings: Settings) -> None:
+    """The cheapest fare once its own airline's checked bag fees are added.
+
+    Every airline sets its own bag fee, so the cheapest fare is not always the
+    cheapest trip. Each fare is priced with the published fee of the airline
+    that sells it. A fare whose airline has no published fee on file is left
+    out, because its real cost is not known.
+    """
+    bags = bags_per_traveler(settings) or 0
+    party = b.travelers
+    fares = current_prices(b.rows, "fly", ("airfare",), today=b.today, travelers=party, unit=(None, "total"))
+    if not fares:
+        other = cheapest(b.rows, "fly", ("airfare",), today=b.today, unit=(None, "total"))
+        b.result.missing.append(f"Airfare for {party} travelers" if other is not None and party else "Airfare")
+        if bags:
+            b.result.missing.append("Checked bags (waiting on a fare to know the airline)")
+        return
+    fees = {_airline_key(r.get("vendor")): r for r in current_prices(
+        b.rows, "shared", ("bag_fee",), today=b.today, unit=(RATE_UNITS["bag_fee"],))}
+    choices = []
+    for fare in fares:
+        count = bags * (party or 0) * _flight_count(fare)
+        fee = fees.get(_airline_key(fare.get("vendor")))
+        if count and fee is None:
+            continue
+        choices.append((fare["price"] + (count * fee["price"] if count else 0), fare, fee, count))
+    if not choices:
+        fare = fares[0]
+        b.result.lines.append(_line(fare, "Airfare", b.today, note=_flight_note(fare),
+                                    link=flight_link(fare)))
+        airlines = ", ".join(dict.fromkeys(str(f.get("vendor", "")) for f in fares))
+        b.result.missing.append(f"Checked bags (no published bag fee on file for {airlines})")
+        return
+    _, fare, fee, count = min(choices, key=lambda c: (c[0], str(c[1].get("vendor"))))
+    b.result.lines.append(_line(fare, "Airfare", b.today, note=_flight_note(fare),
+                                link=flight_link(fare)))
+    if count and fee is not None:
+        flights = _flight_count(fare)
+        text = (f"{bags} bag each \u00d7 {party} travelers \u00d7 {flights} flight{'s' if flights > 1 else ''}: "
+                f"{count} bags at {_rate_money(fee['price'])}, the airline's published fee.")
+        b.result.lines.append(_line(fee, "Checked bags", b.today, count * fee["price"], text))
 
 
 def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
@@ -605,9 +771,13 @@ def build_option(settings: Settings, rows: list[dict[str, Any]], option: str,
     irs = _number(settings.assumptions.get("own_vehicle_rate_per_mile"))
 
     if option == "fly":
-        b.quote("Airfare", "fly", ("airfare",))
+        if bags_per_traveler(settings) is None:
+            b.quote("Airfare", "fly", ("airfare",))
         _hotel(b, settings, "fly")
-        b.quote("Checked bags", "fly", ("bag_fees",))
+        if bags_per_traveler(settings) is None:
+            b.quote("Checked bags", "fly", ("bag_fees",))
+        else:
+            _fare_and_bags(b, settings)
         b.quote("Home airport parking or ride", "fly", ("airport_parking", "airport_ride"))
         b.quote("Airport to destination and back", "fly", ("airport_transfer",))
         _meals(b, settings, option)

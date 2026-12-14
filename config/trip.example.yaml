@@ -90,6 +90,14 @@ assumptions:
   # tolls: {value: 0, source_url: "https://www.example.com/tolls", read_on: "2028-01-15"}
   # Days of meals on the road for each option.
   # meal_days: {fly: 2, rental_van_round_trip: 4, own_vehicle: 4}
+  # Optional. A flat meal amount you set yourself for an option, in place of
+  # the published daily allowance. The page labels it as your own figure.
+  # meal_budget: {fly: 300}
+  # Optional. Checked bags per traveler. With this set, each fare is priced
+  # with its own airline's published bag fee (saved as 'bag_fee', per_bag,
+  # under 'shared', one row per airline), and the cheapest fare plus bags
+  # wins. A fare whose airline has no fee on file is left out.
+  # checked_bags_per_traveler: 1
   # Optional. Children's ages change hotel prices. List them here and they are
   # counted as children; everyone else in 'travelers' is counted as an adult.
   # hotel_children_ages: [6, 9]

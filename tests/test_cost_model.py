@@ -649,3 +649,86 @@ def test_a_rating_bar_that_makes_no_sense_is_refused(bad):
     raw["assumptions"]["hotel_min_rating"] = bad
     with pytest.raises(ConfigError, match="hotel_min_rating"):
         parse_settings(raw)
+
+
+# ---- Checked bags priced per airline, meal budget, hotel choices (all MADE UP) ----
+
+def _bag_rows(fares, fees):
+    """Fly rows with the given fares (vendor, price) and bag fees (vendor, per bag)."""
+    rows = [r for r in full_rows() if r["cost_item"] not in ("airfare", "bag_fees")]
+    for vendor, price in fares:
+        rows.append(row("fly", "airfare", price, vendor=vendor, read_by="feed", trip_type="Round trip",
+                        url="https://www.google.com/travel/flights?tfs=MADEUP"))
+    for vendor, fee in fees:
+        rows.append(row("shared", "bag_fee", fee, vendor=vendor, unit="per_bag",
+                        url=f"https://{vendor.lower().replace(' ', '')}.example.com/bags"))
+    return rows
+
+
+def test_bags_are_priced_with_the_fares_own_airline():
+    s = settings_with(checked_bags_per_traveler=1)
+    r = find(cost_model.build_all(s, _bag_rows([("Example Air", 1200)], [("Example Air", 40)]), today=TODAY), "fly")
+    bags = next(l for l in r.lines if l.label == "Checked bags")
+    # 1 bag x 4 travelers x 2 flights = 8 bags at $40.
+    assert bags.amount == 320
+    assert "8 bags at $40" in bags.note
+    assert bags.published
+
+
+def test_cheapest_fare_plus_bags_wins_over_cheapest_fare():
+    s = settings_with(checked_bags_per_traveler=1)
+    rows = _bag_rows([("Example Air", 1200), ("Sample Air", 1250)], [("Example Air", 50), ("Sample Air", 0.01)])
+    r = find(cost_model.build_all(s, rows, today=TODAY), "fly")
+    fare = next(l for l in r.lines if l.label == "Airfare")
+    assert fare.vendor == "Sample Air"
+
+
+def test_a_fare_with_no_bag_fee_on_file_is_left_out():
+    s = settings_with(checked_bags_per_traveler=1)
+    rows = _bag_rows([("Example Air", 900), ("Sample Air", 1200)], [("Sample Air", 40)])
+    r = find(cost_model.build_all(s, rows, today=TODAY), "fly")
+    assert next(l for l in r.lines if l.label == "Airfare").vendor == "Sample Air"
+
+
+def test_no_bag_fee_for_any_airline_leaves_bags_missing():
+    s = settings_with(checked_bags_per_traveler=1)
+    r = find(cost_model.build_all(s, _bag_rows([("Example Air", 900)], []), today=TODAY), "fly")
+    assert r.total is None
+    assert any("no published bag fee on file for Example Air" in m for m in r.missing)
+
+
+def test_zero_bags_needs_no_fee():
+    s = settings_with(checked_bags_per_traveler=0)
+    r = find(cost_model.build_all(s, _bag_rows([("Example Air", 900)], []), today=TODAY), "fly")
+    assert not any(l.label == "Checked bags" for l in r.lines)
+    assert not any("bag" in m.lower() for m in r.missing)
+
+
+def test_airfare_links_the_exact_flight_search():
+    s = settings_with(checked_bags_per_traveler=1)
+    r = find(cost_model.build_all(s, _bag_rows([("Example Air", 900)], [("Example Air", 40)]), today=TODAY), "fly")
+    assert next(l for l in r.lines if l.label == "Airfare").link == "https://www.google.com/travel/flights?tfs=MADEUP"
+
+
+def test_meal_budget_replaces_the_allowance_and_is_labelled_as_the_owners():
+    s = settings_with(meal_budget={"fly": 300})
+    r = find(cost_model.build_all(s, full_rows(), today=TODAY), "fly")
+    meals = next(l for l in r.lines if l.label == "Meals")
+    assert meals.amount == 300
+    assert "not a published rate" in meals.note
+    # Other options still use the published allowance.
+    own = find(cost_model.build_all(s, full_rows(), today=TODAY), "own_vehicle")
+    assert "travelers ×" in next(l for l in own.lines if l.label == "Meals").note
+
+
+def test_hotel_links_its_own_page_and_lists_other_good_hotels():
+    rows = [r for r in full_rows() if r["cost_item"] != "hotel_stay"]
+    for name, price in (("Example Inn", 180), ("Sample Lodge", 190), ("Made Up Suites", 200), ("Fourth Hotel", 210)):
+        rows.append(row("fly", "hotel_stay", price, vendor=name, read_by="feed", check_in="2028-03-11",
+                        url="https://www.google.com/travel/search?q=MADEUP",
+                        hotel_url=f"https://{name.lower().replace(' ', '')}.example.com/stay?utm_source=x"))
+    r = find(cost_model.build_all(settings_with(), rows, today=TODAY), "fly")
+    hotel = next(l for l in r.lines if l.label == "Hotel night")
+    assert hotel.link == "https://exampleinn.example.com/stay"
+    assert [o[0] for o in hotel.others] == ["Sample Lodge", "Made Up Suites"]
+    assert hotel.others[0][2] == "https://samplelodge.example.com/stay"
