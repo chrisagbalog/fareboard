@@ -222,6 +222,17 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   the trip must be a whole amount quoted for the whole party. A rental size
   with fewer seats than the group, counting the second family when the
   friends switch is on, has no total.
+- **Checked bags are priced per airline.** With `checked_bags_per_traveler`
+  set, each fare gets its own airline's published fee (`shared` /
+  `bag_fee` / `per_bag`, saved under the airline name the flight feed uses),
+  and the cheapest fare plus bags wins. A fare whose airline has no fee on
+  file is left out, since its real cost is not known.
+- **A meal budget is the owner's own figure.** `meal_budget` sets a flat
+  amount for an option in place of the published daily allowance, and the
+  page labels it as the owner's figure, not a published rate.
+- **The hotel line lists other good hotels.** Beside the one counted, the
+  next 2 cheapest that meet the bar are shown with their own links. They
+  never change a total.
 - **Feed prices age out.** An airfare is flagged after 3 days and no longer
   counted after 7; a hotel price after 10 and 21. The option then shows as
   incomplete instead of calling an old fare today's price.
@@ -244,7 +255,11 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   its page in full. A price for the trip itself links only to the vendor's
   site, because a link to a search result carries the search: the airports,
   the dates and who is travelling. The full link stays in the private price
-  history and is printed only by the private `compare` command. Links are
+  history and is printed only by the private `compare` command. Two
+  exceptions, chosen by the owner: an airfare links its exact Google Flights
+  search, so a reader can book that fare (this shows the airports, dates and
+  party size); a hotel links its own page with the part after `?` removed,
+  which carries nothing about the trip. Links are
   kept only if they are plain https with no `@`, backslash or `..`.
   Hand-read prices older than 14 days are flagged stale but still counted.
   Labels on the page name no kind of destination, so they fit any trip.
