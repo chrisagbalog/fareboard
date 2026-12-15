@@ -46,7 +46,7 @@ ITEM_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
 LEGS = ("round_trip", "outbound", "return")
 # How a published figure is counted. "total" is a whole price; the others are
 # rates the cost model multiplies by miles, days or travelers.
-UNITS = ("total", "per_gallon", "per_day", "per_person_day")
+UNITS = ("total", "per_gallon", "per_day", "per_person_day", "per_bag")
 REGION_PATTERN = re.compile(r"^[a-z][a-z_]{1,29}$")
 # The only fields a hand-read price may carry.
 ALLOWED = {
