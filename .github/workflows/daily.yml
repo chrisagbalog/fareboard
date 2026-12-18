@@ -16,7 +16,9 @@ on:
     # scheduled run starts: in the first week of December runs started up to
     # 13 hours late. Whichever start comes second sees that the day's run
     # already happened and stands down without a search, so a normal day
-    # costs one run's worth of searches. The odd minute is on purpose:
+    # costs one run's worth of searches. If the first start's flight search
+    # came back empty, the second start searches again: that is the retry.
+    # The odd minute is on purpose:
     # GitHub delays jobs that all start on the hour.
     - cron: "23 10 * * *"
     - cron: "23 22 * * *"
@@ -56,7 +58,7 @@ jobs:
           # Passed as variables, never pasted into the command, so the choice
           # cannot be used to run something else.
           HOTELS: ${{ inputs.hotels || 'weekly' }}
-          # Scheduled starts stand down if a run finished in the last 10
+          # Scheduled starts stand down if a run that saved fares finished in the last 10
           # hours. A start by hand always runs.
           SKIP_HOURS: ${{ github.event_name == 'schedule' && '10' || '0' }}
           TRIP_SETTINGS: ${{ secrets.TRIP_SETTINGS }}

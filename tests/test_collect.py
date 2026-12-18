@@ -51,7 +51,14 @@ def world(monkeypatch):
     monkeypatch.setattr(storage, "save", fake_save)
     monkeypatch.setattr(storage, "save_notes", lambda notes: seen["notes"].extend(notes))
     seen["latest"] = {"hotels": LAST_HOTEL_SEARCH}
-    monkeypatch.setattr(storage, "latest_search_times", lambda days=14: dict(seen["latest"]))
+    # Runs that saved prices. Empty by default: no fares saved before, so an
+    # empty answer reads as "not on sale yet".
+    seen["latest_ok"] = {}
+    monkeypatch.setattr(
+        storage,
+        "latest_search_times",
+        lambda days=14, ok_only=False: dict(seen["latest_ok"] if ok_only else seen["latest"]),
+    )
     return seen
 
 
@@ -379,7 +386,7 @@ def test_no_hotel_search_on_record_means_one_is_due(raw, world):
 
 
 def test_unreadable_notes_skip_the_hotel_search_and_say_so_privately(raw, world, monkeypatch, capsys):
-    def down(days=14):
+    def down(days=14, ok_only=False):
         raise storage.StorageError("The database answered with HTTP 503.")
 
     monkeypatch.setattr(storage, "latest_search_times", down)
@@ -392,6 +399,7 @@ def test_unreadable_notes_skip_the_hotel_search_and_say_so_privately(raw, world,
 def test_the_backup_start_stands_down_if_the_day_already_ran(monkeypatch, world, capfd):
     monkeypatch.setenv(collect.SETTINGS_ENV, EXAMPLE_TEXT)
     world["latest"] = {"run": datetime.now(timezone.utc) - timedelta(hours=3)}
+    world["latest_ok"] = {"flights": datetime.now(timezone.utc) - timedelta(hours=3)}
     assert collect.main(["--skip-if-ran-within-hours", "10"]) == 0
     assert world["searches"] == [] and world["notes"] == []
     seen = capfd.readouterr()
@@ -410,7 +418,7 @@ def test_the_backup_start_runs_if_the_notes_cannot_be_read(monkeypatch, world):
     monkeypatch.setenv(collect.SETTINGS_ENV, EXAMPLE_TEXT)
     calls = {"n": 0}
 
-    def flaky(days=14):
+    def flaky(days=14, ok_only=False):
         calls["n"] += 1
         if calls["n"] == 1:
             raise storage.StorageError("The database answered with HTTP 503.")
@@ -432,4 +440,74 @@ def test_hand_starts_never_stand_down(monkeypatch, world):
 def test_a_silly_stand_down_window_is_refused(monkeypatch, world, hours, capfd):
     monkeypatch.setenv(collect.SETTINGS_ENV, EXAMPLE_TEXT)
     assert collect.main(["--skip-if-ran-within-hours", hours]) == 1
+    assert world["searches"] == []
+
+
+# ---- Days with no new fares ---------------------------------------------------
+
+def empty_feed(monkeypatch):
+    monkeypatch.setattr(flights, "search", lambda params, timeout=60: {"error": "nothing for this search"})
+
+
+def test_the_first_empty_day_after_fares_is_not_yet_a_problem(raw, world, monkeypatch, capsys):
+    empty_feed(monkeypatch)
+    world["latest_ok"] = {"flights": datetime(2027, 6, 2, 20, 0, tzinfo=timezone.utc)}
+    assert collect.run(parse_settings(raw), today=HOTELS_NOT_DUE) == 0     # 1 day later
+    assert note(world, "flights")["status"] == "no data"
+    assert capsys.readouterr().out == FINISHED
+
+
+def test_the_second_day_with_no_new_fares_fails_the_run(raw, world, monkeypatch, capsys):
+    empty_feed(monkeypatch)
+    world["latest_ok"] = {"flights": datetime(2027, 6, 1, 20, 0, tzinfo=timezone.utc)}
+    assert collect.run(parse_settings(raw), today=HOTELS_NOT_DUE) == 1     # 2 days later
+    flights_note = note(world, "flights")
+    assert flights_note["status"] == "fault"
+    assert "no new fares for 2 days" in flights_note["reason"]
+    assert note(world, "run")["status"] == "fault"
+    # The public log stays the same fixed line: no count of days, no date.
+    assert capsys.readouterr().out == FAILED
+
+
+def test_fares_never_saved_means_empty_is_still_not_on_sale(raw, world, monkeypatch, capsys):
+    empty_feed(monkeypatch)
+    world["latest_ok"] = {}
+    assert collect.run(parse_settings(raw), today=HOTELS_NOT_DUE) == 0
+    assert note(world, "flights")["status"] == "no data"
+
+
+def test_unreadable_notes_never_turn_an_empty_day_into_a_problem(raw, world, monkeypatch):
+    empty_feed(monkeypatch)
+
+    def picky(days=14, ok_only=False):
+        if ok_only:
+            raise storage.StorageError("The database answered with HTTP 503.")
+        return {"hotels": LAST_HOTEL_SEARCH}
+
+    monkeypatch.setattr(storage, "latest_search_times", picky)
+    assert collect.run(parse_settings(raw), today=HOTELS_NOT_DUE) == 0
+    assert note(world, "flights")["status"] == "no data"
+
+
+def test_a_day_with_fares_is_never_called_a_problem(raw, world):
+    world["latest_ok"] = {"flights": datetime(2027, 5, 1, tzinfo=timezone.utc)}
+    assert collect.run(parse_settings(raw), today=HOTELS_NOT_DUE) == 0
+    assert note(world, "flights")["status"] == "ok"
+
+
+def test_the_backup_start_searches_again_after_an_empty_first_start(monkeypatch, world):
+    """The retry: the day's run happened, but it saved no fares."""
+    monkeypatch.setenv(collect.SETTINGS_ENV, EXAMPLE_TEXT)
+    now = datetime.now(timezone.utc)
+    world["latest"] = {"run": now - timedelta(hours=3), "hotels": LAST_HOTEL_SEARCH}
+    world["latest_ok"] = {"flights": now - timedelta(hours=27)}
+    assert collect.main(["--skip-if-ran-within-hours", "10"]) == 0
+    assert [p["engine"] for p in world["searches"]][:1] == ["google_flights"]
+
+
+def test_the_backup_start_stands_down_when_fares_were_never_on_sale(monkeypatch, world):
+    monkeypatch.setenv(collect.SETTINGS_ENV, EXAMPLE_TEXT)
+    world["latest"] = {"run": datetime.now(timezone.utc) - timedelta(hours=3)}
+    world["latest_ok"] = {}
+    assert collect.main(["--skip-if-ran-within-hours", "10"]) == 0
     assert world["searches"] == []

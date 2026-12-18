@@ -363,3 +363,15 @@ def test_latest_search_times_reads_good_runs_from_the_notes(env, monkeypatch):
     assert latest["hotels"].isoformat() == "2026-12-07T23:53:53.425730+00:00"
     assert latest["run"].isoformat() == "2026-12-07T23:53:53+00:00"
     assert set(latest) == {"hotels", "run"}
+
+
+def test_latest_search_times_can_count_only_runs_that_saved_prices(env, monkeypatch):
+    seen = {}
+
+    def fake(request, timeout):
+        seen["url"] = request.full_url
+        return FakeResponse(b"[]")
+
+    monkeypatch.setattr(storage, "open_without_redirects", fake)
+    assert storage.latest_search_times(days=60, ok_only=True) == {}
+    assert "status=eq.ok" in seen["url"] and "neq.fault" not in seen["url"]

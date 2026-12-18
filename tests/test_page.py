@@ -112,7 +112,16 @@ def test_the_page_needs_no_script_and_loads_nothing_from_elsewhere():
 def test_a_stale_hand_read_price_is_marked():
     rows = [r for r in full_rows() if r["cost_item"] != "bag_fees"] + [row("fly", "bag_fees", 140, read_on="2027-05-01")]
     out = page.build_page(settings(), rows, TODAY)
-    assert "older than 14 days" in out
+    assert "not read again for over 14 days" in out
+
+
+def test_an_old_fare_is_marked_from_its_second_day():
+    from datetime import timedelta
+    from fareboard import cost_model
+    # The fake fares were read on 2027-06-10. Two days later they are flagged.
+    out = page.build_page(settings(), full_rows(), date(2027, 6, 12))
+    assert "not read again for over 1 day<" in out
+    assert cost_model.FEED_LIMITS["airfare"] == (1, 7)
 
 
 def test_the_starting_point_is_never_shown_unless_the_page_section_gives_one():
