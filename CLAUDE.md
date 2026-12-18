@@ -64,7 +64,8 @@ anything.
   data, rewriting history, or changing repository settings.
 - **Spending:** the price feed's free plan allows 250 searches a month. The
   daily run uses one flight search per home airport each day (at most 4
-  airports; a second start of the day stands down), and once a week one hotel search plus one for each hotel named in
+  airports; a second start of the day stands down unless the first one saved
+  no fares, so an empty day can cost one more round), and once a week one hotel search plus one for each hotel named in
   `hotel_names` (up to 3). It is capped at 8 searches a run. The live source
   check costs three searches and is started by hand only. Do not add anything
   that runs searches on a push or a pull request.
@@ -186,14 +187,20 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
   run fails; it never builds a page from part of it.
 - **The schedule has two starts a day, and hotels go by days, not weekdays.**
   GitHub can start a scheduled run many hours late. The second start of the
-  day stands down if a run finished in the last 10 hours, so it costs nothing
-  on a normal day. The weekly hotel search runs when the last one that did not
+  day stands down if a run finished in the last 10 hours and, once fares have
+  been saved before, that window also saved fares. So it costs nothing on a
+  normal day, and on a day the flight search came back empty it searches
+  again hours later. That is the only retry: a retry inside the same run as
+  well could spend about 370 searches in a bad month, past the free plan. The weekly hotel search runs when the last one that did not
   fail is 7 or more days old, read from the private run notes, so a late start
   cannot skip it and a failed search is tried again the next day.
-- **"No prices today" is not a failure.** A feed that answers with nothing
-  (for example, fares not on sale yet) is recorded in the private notes and
-  the run still passes. A feed that cannot be read at all fails the run, so
-  GitHub emails the owner.
+- **"No prices today" is not a failure, at first.** A feed that answers with
+  nothing (for example, fares not on sale yet) is recorded in the private
+  notes and the run still passes. Once fares have been saved (looking back 60
+  days), the second day in a row with no new fares fails the run, so GitHub
+  emails the owner. The feed sometimes answers with nothing for fares it
+  showed the day before, and a day without fares should not go unnoticed. A
+  feed that cannot be read at all fails the run straight away.
 - **A total is only shown when nothing is missing.** The cost model never
   fills a gap: a missing price, figure or count marks the option incomplete
   and names what is missing. A van size with no published fuel economy has
@@ -233,7 +240,8 @@ PYTHONPATH=src python -m fareboard.compare --config config/trip.yaml   # PRIVATE
 - **The hotel line lists other good hotels.** Beside the one counted, the
   next 2 cheapest that meet the bar are shown with their own links. They
   never change a total.
-- **Feed prices age out.** An airfare is flagged after 3 days and no longer
+- **Feed prices age out.** An airfare is flagged from its second day with no
+  newer reading (after 1 day) and no longer
   counted after 7; a hotel price after 10 and 21. The option then shows as
   incomplete instead of calling an old fare today's price.
 - **"No tolls" is said in the trip settings,** with a link to where it can be

@@ -342,7 +342,7 @@ def test_an_old_feed_price_is_flagged_then_dropped():
     s = settings_with()
     flagged = find(cost_model.build_all(s, full_rows(), today=date(2027, 6, 15)), "fly")    # 5 days old
     air = next(line for line in flagged.lines if line.label == "Airfare")
-    assert flagged.complete and air.stale and air.stale_after == 3
+    assert flagged.complete and air.stale and air.stale_after == 1
     dropped = find(cost_model.build_all(s, full_rows(), today=date(2027, 6, 20)), "fly")    # 10 days old
     assert not dropped.complete and "Airfare" in dropped.missing
     fresh = [dict(r, collected_at="2027-06-14T12:00:00+00:00") if r["cost_item"] == "airfare" else r for r in full_rows()]

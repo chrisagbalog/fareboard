@@ -151,19 +151,23 @@ def save_notes(notes: list[dict[str, Any]]) -> None:
     _request("POST", "", notes, table=NOTES_TABLE)
 
 
-def latest_search_times(days: int = 14) -> dict[str, datetime]:
+def latest_search_times(days: int = 14, ok_only: bool = False) -> dict[str, datetime]:
     """When each source last ran without a fault, from the private run notes.
 
     Used to decide whether the weekly hotel search is due and whether a backup
     start should stand down because the day's run already happened. Only the
     last `days` days are read. A note with a time that cannot be read is skipped.
+
+    With `ok_only`, only runs that saved prices count ("ok"), not runs where the
+    source answered with nothing ("no data"). That is how the daily run tells
+    when fares were last saved.
     """
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     query = "?" + urllib.parse.urlencode(
         {
             "select": "source,status,noted_at",
             "noted_at": f"gte.{since}",
-            "status": "neq.fault",
+            "status": "eq.ok" if ok_only else "neq.fault",
             "order": "noted_at.desc",
             "limit": "500",
         }

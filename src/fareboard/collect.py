@@ -48,6 +48,13 @@ ROWS_KEPT_PER_SEARCH = 10
 # since the last search also means a failed search is simply tried again the
 # next day.
 HOTEL_EVERY_DAYS = 7
+# Fares are read every day. Once fares have been saved at least once, a feed
+# that keeps answering with nothing is a problem, not "not on sale yet": after
+# this many days with no new fares the run fails, so GitHub emails the owner.
+NO_NEW_FARES_PROBLEM_DAYS = 2
+# How far back the notes are read to find the last day fares were saved. With
+# no saved fares in this window, an empty answer is taken as "not on sale yet".
+FARES_LOOKBACK_DAYS = 60
 
 OK, NO_DATA, FAULT = "ok", "no data", "fault"
 
@@ -314,6 +321,22 @@ def weekly_hotels_due(today: date) -> tuple[bool, str]:
     return False, ""
 
 
+def days_without_fares(today: date) -> int | None:
+    """Whole days since fares were last saved, or None when that is not known.
+
+    None means no fares were saved in the last FARES_LOOKBACK_DAYS days (most
+    likely not on sale yet) or the notes could not be read. Either way an empty
+    answer today is not called a problem.
+    """
+    try:
+        latest = storage.latest_search_times(days=FARES_LOOKBACK_DAYS, ok_only=True).get("flights")
+    except storage.StorageError:
+        return None
+    if latest is None:
+        return None
+    return (today - latest.astimezone(timezone.utc).date()).days
+
+
 def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = None) -> int:
     today = today or datetime.now(timezone.utc).date()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -356,6 +379,14 @@ def run(settings: Settings, hotels_mode: str = "weekly", today: date | None = No
                 why = "; ".join(part for part in (why, f"not saved: {exc}") if part)
         if status == OK and not saved:
             status = NO_DATA
+        if name == "flights" and status == NO_DATA and why != PAST:
+            # Fares were on sale before and the feed now has nothing. One empty
+            # day is often a feed glitch, and the backup start tries again the
+            # same day. From the second day with no new fares it is a problem.
+            gap = days_without_fares(today)
+            if gap is not None and gap >= NO_NEW_FARES_PROBLEM_DAYS:
+                status = FAULT
+                why = "; ".join(part for part in (why, f"no new fares for {gap} days") if part)
         if status == FAULT:
             faults += 1
         notes.append(
@@ -412,20 +443,31 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def ran_recently(hours: float) -> bool:
-    """Whether a run finished without a fault within the last `hours` hours.
+    """Whether today's prices were already read within the last `hours` hours.
 
     The schedule has two starts a day, because GitHub can start a scheduled
     run hours late or not at all. Whichever start comes second stands down,
     so a normal day still costs only one run's worth of searches. If the
     notes cannot be read, the run goes ahead: missing a day is worse.
+
+    Once fares have been saved before, the day only counts as done if fares
+    were saved in that window too. So when the first start's flight search
+    came back empty, the second start searches again, hours later. That is
+    the retry: it costs at most one more run's worth of searches on an empty
+    day, which keeps the month inside the free plan.
     """
     if hours <= 0:
         return False
+    now = datetime.now(timezone.utc)
     try:
         latest = storage.latest_search_times(days=2).get("run")
+        fares = storage.latest_search_times(days=FARES_LOOKBACK_DAYS, ok_only=True).get("flights")
     except storage.StorageError:
         return False
-    return latest is not None and datetime.now(timezone.utc) - latest < timedelta(hours=hours)
+    if latest is None or now - latest >= timedelta(hours=hours):
+        return False
+    # No fares saved lately: most likely not on sale yet, so a run is enough.
+    return fares is None or now - fares < timedelta(hours=hours)
 
 
 def _main(args: argparse.Namespace) -> int:

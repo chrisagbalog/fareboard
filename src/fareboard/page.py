@@ -145,7 +145,8 @@ def _source(line: Line) -> str:
     if read:
         parts.append(f"read {esc(read)}")
     if line.stale:
-        parts.append(f'<span class="fb-stale">older than {line.stale_after} days</span>')
+        days = line.stale_after
+        parts.append(f'<span class="fb-stale">not read again for over {days} day{"" if days == 1 else "s"}</span>')
     return ", ".join(parts)
 
 

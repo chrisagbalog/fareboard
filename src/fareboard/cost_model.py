@@ -53,8 +53,9 @@ STALE_DAYS = 14
 # Prices from the daily feed. Past the first number of days a price is flagged
 # as old; past the second it is no longer counted, and the option shows as
 # incomplete. Without this a fare the feed stopped offering would stay
-# "today's price" for ever. Airfare is read daily; hotels once a week.
-FEED_LIMITS = {"airfare": (3, 7), "hotel_stay": (10, 21)}
+# "today's price" for ever. Airfare is read daily, so a fare is flagged from
+# its second day with no newer reading; hotels are read once a week.
+FEED_LIMITS = {"airfare": (1, 7), "hotel_stay": (10, 21)}
 FEED_LIMITS_DEFAULT = (10, 21)
 # How many people each rental size carries. The smallest common minivan is used.
 SEATS = {"15_passenger": 15, "12_passenger": 12, "minivan": 7}
